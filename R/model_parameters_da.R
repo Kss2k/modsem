@@ -726,7 +726,7 @@ getGradientStructSimple <- function(model, theta, method = "lms") {
   for (i in seq_len(NROW(customParams))) {
     row <- customParams[i, , drop = FALSE]
     eq  <- sprintf("(%s)", row$rhs)
-    pattern <- sprintf("(?<![A-z_\\.])%s(?![A-z_\\.])", row$lhs)
+    pattern <- sprintf("(?<![A-Za-z0-9_\\.])%s(?![A-Za-z0-9_\\.])", row$lhs)
 
     mask <- parTable$op %in% CONSTRAINT_OPS
     parTable$rhs[mask] <- stringr::str_replace_all(
