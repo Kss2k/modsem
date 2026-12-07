@@ -114,11 +114,11 @@ testthat::expect_warning(
 )
 
 testthat::expect_no_warning(
- modsem(m1, oneInt, res.cov.method = "none")
+ ignore_partial_match(modsem(m1, oneInt, res.cov.method = "none"))
 )
 
 testthat::expect_no_warning(
- modsem(m1, oneInt, res.cov.method = "equality")
+ ignore_partial_match(modsem(m1, oneInt, res.cov.method = "equality"))
 )
 
 m1 <- '

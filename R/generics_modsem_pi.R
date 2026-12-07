@@ -23,6 +23,10 @@ summary.modsem_pi <- function(object,
                               scientific = FALSE,
                               verbose = TRUE,
                               ...) {
+  mod_stopif(is.null(extract_lavaan(object)),
+             "The model was not estimated successfully by `lavaan`, ",
+             "and cannot be summarized!")
+
   out         <- list()
   out$lavaan  <- lavaan::summary(extract_lavaan(object), ...)
   out$info    <- list(version = PKG_INFO$version, approach = attributes(object)$method)

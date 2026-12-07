@@ -32,7 +32,15 @@ tpb <- "
 tpb_lms <- twostep(tpb, data = TPB, method = "lms", nodes = 32)
 tpb_dca <- suppressWarnings(twostep(tpb, data = TPB, method = "dblcent"))
 summary(tpb_lms)
-suppressWarnings(summary(tpb_dca))
+
+# `lavaan::sam()` (>= 0.7-4) fails to fit the structural model for this example
+# ("missing value where TRUE/FALSE needed" in `lav_sam_step2()`), which leaves
+# us without a `lavaan` fit to summarize.
+if (is.null(extract_lavaan(tpb_dca))) {
+  testthat::expect_error(summary(tpb_dca), regexp = "not estimated successfully")
+} else {
+  suppressWarnings(summary(tpb_dca))
+}
 
 
 tpb_uk <- "

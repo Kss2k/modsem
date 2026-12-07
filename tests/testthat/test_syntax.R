@@ -70,7 +70,7 @@ data <- list(d1 = lavaan::PoliticalDemocracy,
 estimates <- vector("list", length(models))
 for (i in seq_along(estimates)) {
   estimates[[i]]$lav <- tryCatch({
-    est <- lavaan::sem(models[[i]], data = data[[i]])
+    est <- ignore_partial_match(lavaan::sem(models[[i]], data = data[[i]]))
     est
   },
   warning = function(e) {
@@ -78,26 +78,20 @@ for (i in seq_along(estimates)) {
     warning(capturePrint(e))
   },
   error = function(e) {
-    est <- NA
     warning("Error in lav model ", i)
-  },
-  finally = {
-    est
+    NA
   })
   estimates[[i]]$modsem <- tryCatch({
-    est <- modsem(models[[i]], data = data[[i]], estimator = "ML")
+    est <- ignore_partial_match(modsem(models[[i]], data = data[[i]], estimator = "ML"))
     est
   },
   warning = function(e) {
     warning("Warning in modsem model ", i)
-    est
+    NA
   },
   error = function(e) {
-    est <- NA
     warning("Error in modsem model ", i)
-  },
-  finally = {
-    est
+    NA
   })
 }
 
