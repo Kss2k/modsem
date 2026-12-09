@@ -37,6 +37,15 @@ LavRv <- function(x) {
 }
 
 
+LavPrior <- function(x) {
+  # The argument is not evaluated, as it contains a (e.g., Mplus) prior
+  # distribution, such as `N(0, 1)`
+  x <- substitute(x)
+  if (!is.character(x)) x <- paste0(deparse(x), collapse = "")
+  paste0("prior(\"", x, "\")")
+}
+
+
 LavConcat <- function(...) {
   as.character(substitute(expression(c(...))))[[2]]
 }
@@ -46,7 +55,8 @@ modEnv <- rlang::env(
   equal   = LavEqual,
   start   = LavStart,
   c       = LavConcat,
-  rv      = LavRv
+  rv      = LavRv,
+  prior   = LavPrior
 )
 
 

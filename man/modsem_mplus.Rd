@@ -21,6 +21,7 @@ modsem_mplus(
   categorical = NULL,
   within = NULL,
   between = NULL,
+  priors = NULL,
   cleanup = FALSE,
   ...
 )
@@ -84,6 +85,12 @@ appear in the within (\code{level: 1}) model are declared as \code{WITHIN} varia
 multilevel models. If \code{NULL} (default) all observed variables which only
 appear in the between (\code{level: 2}) model are declared as \code{BETWEEN} variables.}
 
+\item{priors}{Priors for labelled parameters when \code{estimator = "bayes"}, as a
+named list (or character vector), where the names are parameter labels, and the
+values are \code{Mplus} prior distributions. E.g., \code{list(a = "N(0, 1)")}.
+Priors can also be specified directly in the model syntax using the
+\code{prior()} modifier (e.g., \code{Y ~ prior("N(0, 1)")*X}). See the details.}
+
 \item{cleanup}{Should the \code{Mplus} files (\code{.inp}, \code{.dat} and \code{.out})
 created during estimation be deleted when \code{modsem_mplus()} exits? Default is
 \code{FALSE}, meaning the files are kept in the working directory.}
@@ -113,6 +120,32 @@ in the within level model (e.g., \code{Y ~ rv("s")*X}), which is translated to
 at the between level, where it can be used like any other latent variable. Note that
 the fixed effect of a random slope is the mean (or intercept) of the random slope at
 the between level.
+
+Cross-level interactions are specified as interaction terms in the within level
+model, between a within level variable and a between level variable (e.g.,
+\code{Y ~ X + X:W}, where \code{W} is a latent variable which is only defined at the
+between level, or an observed variable which only appears in the between level
+model, or is listed in \code{between}). These are translated into a random slope in
+\code{Mplus} (i.e., \code{s | Y ON X;} at the within level, and \code{s ON W;} at the
+between level), with the (residual) variance of the slope fixed to zero. If the
+slope is already a random slope (e.g., \code{Y ~ rv("s")*X + X:W}), the variance of
+the random slope is left free. The estimates are reported as within level
+parameters (i.e., \code{Y ~ X} and \code{Y ~ X:W}). Latent variables can be defined
+at both levels using the same name (e.g., \code{X =~ x1 + x2 + x3} in both levels).
+
+Priors (for \code{estimator = "bayes"}) are specified using the \code{Mplus} syntax
+for prior distributions (e.g., \code{"N(0, 1)"}, \code{"IG(1, 1)"} or
+\code{"U(0, 1)"}). Note that the second argument of \code{N()} is the variance
+(not the standard deviation). Priors can be specified using the \code{prior()}
+modifier in the syntax (e.g., \code{Y ~ prior("N(0, 1)")*X}), or using the
+\code{priors} argument for labelled parameters (e.g., \code{Y ~ a*X} and
+\code{priors = list(a = "N(0, 1)")}). The latter is needed if a parameter has
+a label, as only a single modifier can be used per parameter.
+
+Warnings (and non-fatal errors) reported by \code{Mplus} (e.g., a non-positive
+definite latent variable covariance matrix, or a low effective sample size for
+the posterior distribution) are emitted as \code{R} warnings, stored in
+\code{fit$info$warnings}, and printed by \code{summary()}.
 }
 \examples{
 # Theory Of Planned Behavior
@@ -149,6 +182,22 @@ m2 <- '
 if (run) {
   est_mplus_ml <- modsem_mplus(m2, data = lavaan::Demo.twolevel, cluster = "cluster")
   summary(est_mplus_ml)
+}
+
+# Cross-level interaction (between x1 and w1), with priors (Bayesian estimation)
+m3 <- '
+  level: 1
+    fw =~ y1 + y2 + y3
+    fw ~ prior("N(0, 1)")*x1 + a*x2 + x1:w1
+  level: 2
+    fb =~ y1 + y2 + y3
+    fb ~ w1 + w2
+'
+
+if (run) {
+  est_mplus_cl <- modsem_mplus(m3, data = lavaan::Demo.twolevel, cluster = "cluster",
+                               estimator = "bayes", priors = list(a = "N(0, 0.5)"))
+  summary(est_mplus_cl)
 }
 }
 
