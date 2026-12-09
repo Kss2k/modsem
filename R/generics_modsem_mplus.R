@@ -206,7 +206,7 @@ standardized_estimates.modsem_mplus <- function(object, type = "stdyx", mc.reps 
   if (type != "modsem") {
     table    <- if (type == "un") "unstandardized" else paste0(type, ".standardized")
     params   <- object$model$results$parameters[[table]]
-    parTable <- mplusParTable(params, spec = object$info$spec, standardized = type != "un")
+    parTable <- mplusParTable(params, spec = object$info$spec)
 
     if (!is.null(parTable))
       return(modsemParTable(parTable))

@@ -123,15 +123,17 @@ the between level.
 
 Cross-level interactions are specified as interaction terms in the within level
 model, between a within level variable and a between level variable (e.g.,
-\code{Y ~ X + X:W}, where \code{W} is a latent variable which is only defined at the
-between level, or an observed variable which only appears in the between level
-model, or is listed in \code{between}). These are translated into a random slope in
-\code{Mplus} (i.e., \code{s | Y ON X;} at the within level, and \code{s ON W;} at the
-between level), with the (residual) variance of the slope fixed to zero. If the
-slope is already a random slope (e.g., \code{Y ~ rv("s")*X + X:W}), the variance of
-the random slope is left free. The estimates are reported as within level
-parameters (i.e., \code{Y ~ X} and \code{Y ~ X:W}). Latent variables can be defined
-at both levels using the same name (e.g., \code{X =~ x1 + x2 + x3} in both levels).
+\code{Y ~ X + X:W}). Between level variables are latent variables which are only
+defined in the between level model, and observed variables which are listed in
+\code{between}, or only used in the between level model (outside of the
+interaction terms). Observed between level variables are declared as
+\code{BETWEEN} variables. The interaction terms are specified using \code{XWITH}
+in the within level model (e.g., \code{XW | X XWITH W;}), or computed using
+\code{DEFINE} if all the variables are observed. Latent variables can be defined
+at both levels using the same name (e.g., \code{X =~ x1 + x2 + x3} in both levels),
+in which case they are treated as within level variables in the within level model.
+Note that \code{Mplus} does not provide standardized estimates for models with
+cross-level interactions.
 
 Priors (for \code{estimator = "bayes"}) are specified using the \code{Mplus} syntax
 for prior distributions (e.g., \code{"N(0, 1)"}, \code{"IG(1, 1)"} or

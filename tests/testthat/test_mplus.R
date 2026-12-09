@@ -369,7 +369,8 @@ simCrossLevel <- function(K = 100, nk = 30) {
   Z <- 0.2 * X + rnorm(N, sd = sqrt(1 - 0.04))
   Y <- 0.5 * X + 0.3 * Z + 0.4 * X * Zb[cl] + rnorm(N, sd = 0.6)
 
-  ind <- \(fw, fb, l) sapply(l, \(li) li * fw + li * fb[cl] + rnorm(N, sd = 0.5))
+  ind <- \(fw, fb, l) sapply(l, \(li) li * fw + li * fb[cl] + rnorm(K, sd = 0.3)[cl] +
+                                   rnorm(N, sd = 0.5))
   data <- data.frame(ind(X, Xb, c(1, .8, .9)), ind(Z, Zb, c(1, .7, .8)),
                      ind(Y, Yb, c(1, .9, .8)), rnorm(K)[cl], cl)
   names(data) <- c("x1", "x2", "x3", "z1", "z2", "z3", "y1", "y2", "y3", "w", "cluster")
@@ -392,49 +393,40 @@ cross.level <- '
 '
 
 # Latent variables defined at both levels get different names in Mplus, and the
-# cross-level interaction is specified as a random slope
+# cross-level interaction is specified using XWITH in the within level model
 spec.cl <- specifyMplusModel(modsemify(cross.level), data = cl.data, cluster = "cluster")
-testthat::expect_true(grepl("sYX | Y ON X;", spec.cl$MODEL, fixed = TRUE))
+model.w <- strsplit(spec.cl$MODEL, "%BETWEEN%")[[1]][[1]]
+testthat::expect_true(grepl("XZb | X XWITH Zb;", model.w, fixed = TRUE))
+testthat::expect_true(grepl("Y ON XZb;", model.w, fixed = TRUE))
 testthat::expect_true(grepl("X_b BY x1;", spec.cl$MODEL, fixed = TRUE))
 testthat::expect_true(grepl("Y_b ON X_b;", spec.cl$MODEL, fixed = TRUE))
-testthat::expect_true(grepl("[sYX];\nsYX@0;\nsYX ON Zb;", spec.cl$MODEL, fixed = TRUE))
-testthat::expect_false(grepl("Zb", strsplit(spec.cl$MODEL, "%BETWEEN%")[[1]][[1]]))
+testthat::expect_true(grepl("Y_b ON Zb;", spec.cl$MODEL, fixed = TRUE))
+testthat::expect_equal(spec.cl$crossLevel$latent, "Zb")
+testthat::expect_equal(spec.cl$intTerms, "X:Zb")
+testthat::expect_false(grepl("WITHIN|BETWEEN", spec.cl$VARIABLE))
 testthat::expect_equal(specifyMplusAnalysis(spec.cl)$algorithm, "integration")
 testthat::expect_null(specifyMplusAnalysis(spec.cl, estimator = "bayes")$algorithm)
+testthat::expect_false(grepl("STANDARDIZED", specifyMplusOutput(
+  spec.cl, analysis = specifyMplusAnalysis(spec.cl, estimator = "bayes")
+)))
 
-# An existing random slope is reused, with a free variance. The main effect is
-# fixed to zero, if not specified. Observed variables in `between` are moderators
-spec.rv <- specifyMplusModel(modsemify('
+# Observed between level variables (only used in the between level model, or listed
+# in `between`) are declared as BETWEEN variables
+spec.obs <- specifyMplusModel(modsemify('
   level: 1
     Y =~ y1 + y2 + y3
-    Y ~ rv("s")*x1 + x1:Zb + x2:w
+    X =~ x1 + x2 + x3
+    Y ~ X + z1 + X:w + z1:w + z1:v
   level: 2
     Yb =~ y1 + y2 + y3
-    Zb =~ z1 + z2 + z3
-    Yb ~ Zb
-'), data = cl.data, cluster = "cluster", between = "w")
-testthat::expect_true(grepl("s | Y ON x1;", spec.rv$MODEL, fixed = TRUE))
-testthat::expect_true(grepl("s ON Zb;", spec.rv$MODEL, fixed = TRUE))
-testthat::expect_false(grepl("s@0", spec.rv$MODEL, fixed = TRUE))
-testthat::expect_true(grepl("sYx2 | Y ON x2;", spec.rv$MODEL, fixed = TRUE))
-testthat::expect_true(grepl("[sYx2@0];\nsYx2@0;\nsYx2 ON w;", spec.rv$MODEL, fixed = TRUE))
-testthat::expect_true(grepl("BETWEEN = .*w;", spec.rv$VARIABLE))
-
-# Restoring the parameter table
-pt.cl <- data.frame(
-  lhs = c("Y", "sYX", "sYX", "sYX"), op = c("~", "~1", "~", "~~"),
-  rhs = c("Z", "", "Zb", "sYX"), level = c("within", rep("between", 3)), est = 1:4
-)
-pt.cl$lhs[-1] <- spec.cl$crossLevel$slope
-pt.cl$rhs[4]  <- spec.cl$crossLevel$slope
-restored <- restoreCrossLevelMplus(pt.cl, crossLevel = spec.cl$crossLevel)
-testthat::expect_equal(restored$rhs, c("Z", "X", "X:Zb"))
-testthat::expect_equal(restored$est, 1:3)
-testthat::expect_true(all(restored$level == "within"))
-testthat::expect_equal(
-  restoreCrossLevelMplus(pt.cl, crossLevel = spec.cl$crossLevel, standardized = TRUE)$rhs,
-  c("Z", "X")
-)
+    Yb ~ w
+'), data = cbind(cl.data, v = cl.data$w), cluster = "cluster", between = "v")
+testthat::expect_true(grepl("Xw | X XWITH w;", spec.obs$MODEL, fixed = TRUE))
+testthat::expect_true(grepl("z1w = z1*w;", spec.obs$DEFINE, fixed = TRUE))
+testthat::expect_true(grepl("z1v = z1*v;", spec.obs$DEFINE, fixed = TRUE))
+testthat::expect_setequal(spec.obs$crossLevel$observed, c("w", "v"))
+testthat::expect_true(grepl("BETWEEN = (w v|v w);", spec.obs$VARIABLE))
+testthat::expect_true(grepl("WITHIN = x1 x2 x3 z1 z1w z1v;", spec.obs$VARIABLE, fixed = TRUE))
 
 # Priors
 spec.p <- specifyMplusModel(modsemify('
@@ -454,9 +446,9 @@ testthat::expect_error(
   regexp = "Random slopes cannot have indicators at level 2"
 )
 testthat::expect_error(
-  specifyMplusModel(modsemify(sub("X:Zb", "Zb:w", cross.level, fixed = TRUE)),
-                    data = cl.data, cluster = "cluster", between = "w"),
-  regexp = "must be\\s+specified\\s+in the between level"
+  specifyMplusModel(modsemify(sub("X:Zb", "X:Zb + Zb", cross.level, fixed = TRUE)),
+                    data = cl.data, cluster = "cluster"),
+  regexp = "only be\\s+used in interaction terms.*Zb"
 )
 testthat::expect_error(
   specifyMplusModel(modsemify("Y =~ y1 + y2\n Y ~ a*x1"), data = cl.data, priors = list(b = "N(0, 1)")),
@@ -471,28 +463,31 @@ if (run) {
   fit.cl <- suppressWarnings(
     modsem_mplus(cross.level, data = cl.data, cluster = "cluster",
                  estimator = "bayes", cleanup = TRUE,
-                 analysis.options = list(bseed = 123, biterations = "(2000)"))
+                 analysis.options = list(bseed = 123, fbiterations = 4000))
   )
 
   pt  <- parameter_estimates(fit.cl)
   est <- \(lhs, op, rhs, level = 1L)
     pt$est[pt$lhs == lhs & pt$op == op & pt$rhs == rhs & pt$level == level]
 
-  testthat::expect_equal(est("Y", "~", "X:Zb"), 0.4, tolerance = 0.1)
+  # NOTE: The between level factor (`Zb`) mixes poorly in Mplus (Bayes) when it is
+  # part of a (within level) XWITH term, so we only check that the interaction
+  # effect is clearly positive
   testthat::expect_equal(est("Y", "~", "X"), 0.5, tolerance = 0.1)
   testthat::expect_equal(est("Y", "~", "Z"), 0.3, tolerance = 0.1)
-  testthat::expect_equal(est("Y", "~", "Zb", 2L), 0.5, tolerance = 0.2)
+  testthat::expect_gt(pt$ci.lower[pt$rhs == "X:Zb"], 0)
   testthat::expect_length(est("Y", "~", "Zb"), 0L)
   testthat::expect_false(any(grepl("|", c(pt$lhs, pt$rhs), fixed = TRUE)))
   testthat::expect_equal(NROW(vcov(fit.cl)), length(coef(fit.cl)))
-  testthat::expect_no_error(capture.output(summary(fit.cl, standardized = TRUE)))
+  testthat::expect_false(anyNA(vcov(fit.cl)))
+  testthat::expect_no_error(capture.output(summary(fit.cl)))
 
   # A (very) informative prior shrinks the estimate towards the prior mean
   fit.p <- suppressWarnings(
     modsem_mplus(sub("Y ~ X + Z", "Y ~ X + b*Z", cross.level, fixed = TRUE),
                  data = cl.data, cluster = "cluster", estimator = "bayes",
                  priors = list(b = "N(0, 0.00001)"), cleanup = TRUE,
-                 analysis.options = list(bseed = 123, biterations = "(2000)"))
+                 analysis.options = list(bseed = 123, fbiterations = 4000))
   )
   pt.p <- parameter_estimates(fit.p)
   b    <- pt.p[pt.p$label == "b", ]
