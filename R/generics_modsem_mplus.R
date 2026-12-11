@@ -119,6 +119,7 @@ print.summary_mplus <- function(x, ...) {
 
   if (!"level" %in% names(x$parTable)) {
     printTable(x$parTable)
+    printMplusWarnings(x$info$warnings)
     return(invisible(x))
   }
 
@@ -133,7 +134,19 @@ print.summary_mplus <- function(x, ...) {
     printTable(x$parTable[select, , drop = FALSE])
   }
 
+  printMplusWarnings(x$info$warnings)
   invisible(x)
+}
+
+
+printMplusWarnings <- function(warnings) {
+  if (!length(warnings))
+    return(invisible(NULL))
+
+  cat("Warnings from Mplus:\n")
+  for (w in warnings)
+    cat(strwrap(w, width = 80L, indent = 2L, exdent = 4L, prefix = ""), sep = "\n")
+  cat("\n")
 }
 
 

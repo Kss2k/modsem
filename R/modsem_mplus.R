@@ -58,6 +58,12 @@
 #'   multilevel models. If \code{NULL} (default) all observed variables which only
 #'   appear in the between (\code{level: 2}) model are declared as \code{BETWEEN} variables.
 #'
+#' @param priors Priors for labelled parameters when \code{estimator = "bayes"}, as a
+#'   named list (or character vector), where the names are parameter labels, and the
+#'   values are \code{Mplus} prior distributions. E.g., \code{list(a = "N(0, 1)")}.
+#'   Priors can also be specified directly in the model syntax using the
+#'   \code{prior()} modifier (e.g., \code{Y ~ prior("N(0, 1)")*X}). See the details.
+#'
 #' @param cleanup Should the \code{Mplus} files (\code{.inp}, \code{.dat} and \code{.out})
 #'   created during estimation be deleted when \code{modsem_mplus()} exits? Default is
 #'   \code{FALSE}, meaning the files are kept in the working directory.
@@ -81,6 +87,34 @@
 #' at the between level, where it can be used like any other latent variable. Note that
 #' the fixed effect of a random slope is the mean (or intercept) of the random slope at
 #' the between level.
+#'
+#' Cross-level interactions are specified as interaction terms in the within level
+#' model, between a within level variable and a between level variable (e.g.,
+#' \code{Y ~ X + X:W}). Between level variables are latent variables which are only
+#' defined in the between level model, and observed variables which are listed in
+#' \code{between}, or only used in the between level model (outside of the
+#' interaction terms). Observed between level variables are declared as
+#' \code{BETWEEN} variables. The interaction terms are specified using \code{XWITH}
+#' in the within level model (e.g., \code{XW | X XWITH W;}), or computed using
+#' \code{DEFINE} if all the variables are observed. Latent variables can be defined
+#' at both levels using the same name (e.g., \code{X =~ x1 + x2 + x3} in both levels),
+#' in which case they are treated as within level variables in the within level model.
+#' Note that \code{Mplus} does not provide standardized estimates for models with
+#' cross-level interactions.
+#'
+#' Priors (for \code{estimator = "bayes"}) are specified using the \code{Mplus} syntax
+#' for prior distributions (e.g., \code{"N(0, 1)"}, \code{"IG(1, 1)"} or
+#' \code{"U(0, 1)"}). Note that the second argument of \code{N()} is the variance
+#' (not the standard deviation). Priors can be specified using the \code{prior()}
+#' modifier in the syntax (e.g., \code{Y ~ prior("N(0, 1)")*X}), or using the
+#' \code{priors} argument for labelled parameters (e.g., \code{Y ~ a*X} and
+#' \code{priors = list(a = "N(0, 1)")}). The latter is needed if a parameter has
+#' a label, as only a single modifier can be used per parameter.
+#'
+#' Warnings (and non-fatal errors) reported by \code{Mplus} (e.g., a non-positive
+#' definite latent variable covariance matrix, or a low effective sample size for
+#' the posterior distribution) are emitted as \code{R} warnings, stored in
+#' \code{fit$info$warnings}, and printed by \code{summary()}.
 #'
 #' @return modsem_mplus object
 #' @export
@@ -121,6 +155,22 @@
 #'   est_mplus_ml <- modsem_mplus(m2, data = lavaan::Demo.twolevel, cluster = "cluster")
 #'   summary(est_mplus_ml)
 #' }
+#'
+#' # Cross-level interaction (between x1 and w1), with priors (Bayesian estimation)
+#' m3 <- '
+#'   level: 1
+#'     fw =~ y1 + y2 + y3
+#'     fw ~ prior("N(0, 1)")*x1 + a*x2 + x1:w1
+#'   level: 2
+#'     fb =~ y1 + y2 + y3
+#'     fb ~ w1 + w2
+#' '
+#'
+#' if (run) {
+#'   est_mplus_cl <- modsem_mplus(m3, data = lavaan::Demo.twolevel, cluster = "cluster",
+#'                                estimator = "bayes", priors = list(a = "N(0, 0.5)"))
+#'   summary(est_mplus_cl)
+#' }
 #' }
 #'
 modsem_mplus <- function(model.syntax,
@@ -139,6 +189,7 @@ modsem_mplus <- function(model.syntax,
                          categorical = NULL,
                          within = NULL,
                          between = NULL,
+                         priors = NULL,
                          cleanup = FALSE,
                          ...) {
   if (!requireNamespace("MplusAutomation", quietly = TRUE))
@@ -163,7 +214,8 @@ modsem_mplus <- function(model.syntax,
     cluster     = cluster,
     categorical = categorical,
     within      = within,
-    between     = between
+    between     = between,
+    priors      = priors
   )
 
   analysis <- specifyMplusAnalysis(
@@ -176,6 +228,9 @@ modsem_mplus <- function(model.syntax,
     options     = analysis.options
   )
 
+  mod_stopif(NROW(spec$priors) && !grepl("bayes", estimator, ignore.case = TRUE),
+             "Priors can only be specified when `estimator = \"bayes\"`!")
+
   input <- MplusAutomation::mplusObject(
     TITLE           = "Running Model via Mplus",
     VARIABLE        = spec$VARIABLE,
@@ -183,6 +238,7 @@ modsem_mplus <- function(model.syntax,
     ANALYSIS        = analysis$ANALYSIS,
     MODEL           = spec$MODEL,
     MODELCONSTRAINT = spec$MODELCONSTRAINT,
+    MODELPRIORS     = spec$MODELPRIORS,
     OUTPUT          = specifyMplusOutput(spec, analysis = analysis, output.std = output.std),
     usevariables    = colnames(spec$data),
     rdata           = spec$data
@@ -190,8 +246,9 @@ modsem_mplus <- function(model.syntax,
 
   model <- runMplusModel(input, cleanup = cleanup)
 
-  parTable <- mplusParTable(model$results$parameters$unstandardized, spec = spec)
+  parTable <- mplusParTable(model$results$parameters$unstandardized, spec = spec, finalize = FALSE)
   parTable <- addMplusParamIds(parTable, TECH1 = model$results$tech1, spec = spec)
+  parTable <- finalizeMplusParTable(parTable)
   free     <- getFreeParamsMplus(parTable)
   coefs    <- structure(parTable$est[free$row], names = free$label)
   vcov     <- getVcovMplus(model, free = free)
@@ -206,7 +263,8 @@ modsem_mplus <- function(model.syntax,
       spec      = spec,
       analysis  = analysis,
       cluster   = cluster,
-      intTerms  = spec$intTerms
+      intTerms  = spec$intTerms,
+      warnings  = model$warnings
     )
   )
 
@@ -233,7 +291,8 @@ specifyMplusModel <- function(parTable,
                               cluster = NULL,
                               categorical = NULL,
                               within = NULL,
-                              between = NULL) {
+                              between = NULL,
+                              priors = NULL) {
   data <- as.data.frame(data)
 
   isConstraint <- parTable$op %in% MPLUS_CONSTRAINT_OPS
@@ -241,7 +300,6 @@ specifyMplusModel <- function(parTable,
   parTable     <- addLevelsParTable(parTable[!isConstraint, , drop = FALSE])
 
   multilevel <- !all(parTable$level == "")
-  levels     <- unique(parTable$level)
 
   mod_stopif(multilevel && is.null(cluster),
     "The `cluster` argument must be specified for multilevel models!"
@@ -251,6 +309,13 @@ specifyMplusModel <- function(parTable,
     sprintf("Cluster variable `%s` not found in data!", cluster)
   )
 
+  crossLevel <- getCrossLevelVarsMplus(parTable, between = between)
+  parTable   <- aliasBetweenLatentsMplus(parTable)
+  levels     <- unique(parTable$level)
+
+  priors   <- specifyPriorsMplus(parTable, priors = priors)
+  parTable <- priors$parTable
+
   slopes <- getRandomSlopesMplus(parTable, multilevel = multilevel)
 
   # Variables by level
@@ -258,8 +323,9 @@ specifyMplusModel <- function(parTable,
   # indexed by position, rather than by name
   vars <- lapply(levels, FUN = \(level) {
     getVariablesLevelMplus(
-      parTable = parTable[parTable$level == level, , drop = FALSE],
-      slopes   = slopes$name
+      parTable   = parTable[parTable$level == level, , drop = FALSE],
+      slopes     = slopes$name,
+      crossLevel = if (level == "within") crossLevel$latent
     )
   })
 
@@ -272,11 +338,8 @@ specifyMplusModel <- function(parTable,
   # Mplus names are case insensitive, can contain at most 8 characters,
   # and can only contain letters, numbers and underscores.
   labels <- getLabelsMplus(parTable, constraints = constraints)
-  names  <- getMplusNames(c(
-    observed, cluster,
-    unlist(lapply(vars, \(v) v$latent)),
-    slopes$name, labels)
-  )
+  names  <- c(observed, cluster, unlist(lapply(vars, \(v) v$latent)), slopes$name, labels)
+  names  <- getMplusNames(names, base = getMplusBaseNames(names))
 
   intTerms <- vector("list", length(levels))
   for (i in seq_along(levels)) {
@@ -289,6 +352,12 @@ specifyMplusModel <- function(parTable,
     unique(c(vars[[i]]$observed, intTerms[[i]]$observed, intTerms[[i]]$products))
   })
   names(used) <- levels
+
+  # Observed (between level) variables in cross-level interactions are BETWEEN variables
+  if (length(crossLevel$observed)) {
+    used$within  <- setdiff(used$within, crossLevel$observed)
+    used$between <- union(used$between, crossLevel$observed)
+  }
 
   # Product terms are computed by Mplus (DEFINE), and are not part of the data
   products <- unique(unlist(lapply(intTerms, \(x) x$products)))
@@ -329,6 +398,9 @@ specifyMplusModel <- function(parTable,
     between = between
   )
 
+  # Observed variables in cross-level interactions must always be BETWEEN variables
+  levelVars$between <- union(levelVars$between, crossLevel$observed)
+
   # Variables created using DEFINE must be listed last in USEVARIABLES
   VARIABLE <- c(
     if (length(products)) mplusVariableList("USEVARIABLES", names[c(usevars, products)]),
@@ -344,17 +416,158 @@ specifyMplusModel <- function(parTable,
     multilevel      = multilevel,
     levels          = levels,
     vars            = vars,
-    intTerms        = unique(unlist(lapply(vars, \(v) v$intTerms))),
+    intTerms        = unique(unaliasMplus(unlist(lapply(vars, \(v) v$intTerms)))),
     slopes          = slopes,
+    crossLevel      = crossLevel,
+    priors          = priors$priors,
     parTable        = parTable,
     constraints     = constraints,
     has.cluster     = !is.null(cluster),
     has.xwith       = any(vapply(intTerms, \(x) length(x$XWITH) > 0L, logical(1L))),
+    has.latent.slope = any(slopes$rhs %in% unlist(lapply(vars, \(v) v$latent))),
     VARIABLE        = paste0(VARIABLE, collapse = "\n"),
     DEFINE          = if (length(defined)) paste0(defined, collapse = "\n"),
     MODEL           = paste0(MODEL, collapse = "\n"),
-    MODELCONSTRAINT = parTableToMplusConstraints(constraints, names = names)
+    MODELCONSTRAINT = parTableToMplusConstraints(constraints, names = names),
+    MODELPRIORS     = priorsToMplusModelPriors(priors$priors, names = names)
   )
+}
+
+
+# Latent variables which are defined at both levels (e.g., `X =~ x1 + x2` in both
+# the within and between model) need different names in Mplus. The between level
+# latent variable is internally renamed to `X|between` (`|` cannot be part of a
+# variable name in the model syntax), and gets a separate name in Mplus (`X_b`)
+MPLUS_BETWEEN_ALIAS <- "|between"
+
+
+aliasBetweenLatentsMplus <- function(parTable) {
+  isWithin  <- parTable$level == "within"
+  isBetween <- parTable$level == "between"
+  isLatent  <- parTable$op == "=~"
+
+  shared <- intersect(parTable$lhs[isWithin & isLatent], parTable$lhs[isBetween & isLatent])
+  if (!length(shared))
+    return(parTable)
+
+  alias <- function(x) {
+    vapply(stringr::str_split(x, ":"), FUN.VALUE = character(1L), FUN = \(elems) {
+      elems[elems %in% shared] <- paste0(elems[elems %in% shared], MPLUS_BETWEEN_ALIAS)
+      paste0(elems, collapse = ":")
+    })
+  }
+
+  parTable$lhs[isBetween] <- alias(parTable$lhs[isBetween])
+  parTable$rhs[isBetween] <- alias(parTable$rhs[isBetween])
+
+  parTable
+}
+
+
+unaliasMplus <- function(x) {
+  stringr::str_remove_all(x, stringr::fixed(MPLUS_BETWEEN_ALIAS))
+}
+
+
+getMplusBaseNames <- function(x) {
+  # Base names for variables and labels generated by modsem. Aliased (between
+  # level) latent variables are named `X_b`, and labels for parameters with
+  # priors `p1`, `p2` etc.
+  base <- ifelse(endsWith(x, MPLUS_BETWEEN_ALIAS), yes = paste0(unaliasMplus(x), "_b"), no = x)
+  stringr::str_remove_all(base, stringr::fixed(MPLUS_PRIOR_LABEL))
+}
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Cross-Level Interactions
+# ──────────────────────────────────────────────────────────────────────────────
+# Cross-level interactions (e.g., `Y ~ X:W` at the within level, where `W` is a
+# between level variable) are specified using `XWITH` in the within level model
+# (or `DEFINE` if all variables are observed). I.e.,
+#   %WITHIN%  XW | X XWITH W; Y ON XW;
+#   %BETWEEN% W BY w1 w2 w3;
+# Between level variables are latent variables which are only defined in the
+# between level model, and observed variables which are listed in `between`, or
+# only used in the between level model (outside of the interaction terms).
+# The latter must be declared as BETWEEN variables in Mplus.
+getCrossLevelVarsMplus <- function(parTable, between = NULL) {
+  isWithin  <- parTable$level == "within"
+  isBetween <- parTable$level == "between"
+  isLatent  <- parTable$op == "=~"
+
+  if (!any(isWithin) || !any(isBetween))
+    return(list(latent = NULL, observed = NULL))
+
+  getVars <- function(select) {
+    hasRhs <- !parTable$op %in% c("~1", "|")
+    unique(c(parTable$lhs[select], parTable$rhs[select & hasRhs]))
+  }
+
+  latentW <- unique(parTable$lhs[isWithin & isLatent])
+  latentB <- setdiff(parTable$lhs[isBetween & isLatent], latentW)
+
+  varsW     <- getVars(isWithin)
+  isIntTerm <- grepl(":", varsW)
+  elements  <- unique(unlist(stringr::str_split(varsW[isIntTerm], ":")))
+  varsB     <- unique(unlist(stringr::str_split(getVars(isBetween), ":")))
+
+  # Between level latent variables can only be used in interaction terms at
+  # the within level (i.e., not as main effects, or outcomes)
+  invalid <- intersect(varsW[!isIntTerm], latentB)
+  mod_stopif(length(invalid), sprintf(paste(
+    "Latent variables only defined in the between level (`level: 2`) model can",
+    "only be used in interaction terms in the within level (`level: 1`) model: %s"),
+    paste0(invalid, collapse = ", ")
+  ))
+
+  candidates <- setdiff(elements, c(latentW, latentB, varsW[!isIntTerm]))
+  observed   <- candidates[candidates %in% between | candidates %in% varsB]
+
+  list(latent = intersect(elements, latentB), observed = observed)
+}
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Priors (Bayesian estimation)
+# ──────────────────────────────────────────────────────────────────────────────
+# Priors can be specified using the `prior()` modifier in the model syntax (e.g.,
+# `Y ~ prior("N(0, 1)")*X`), or for labelled parameters using the `priors`
+# argument (e.g., `priors = list(a = "N(0, 1)")`). Mplus requires the parameters
+# to be labelled, so parameters with a `prior()` modifier get a generated label.
+MPLUS_PRIOR_LABEL <- "|prior|"
+MPLUS_PRIOR_PATTERN <- "^prior\\(\\s*[\"']?(.*?)[\"']?\\s*\\)$"
+
+
+specifyPriorsMplus <- function(parTable, priors = NULL) {
+  isPrior <- grepl(MPLUS_PRIOR_PATTERN, parTable$mod)
+  dist    <- stringr::str_match(parTable$mod[isPrior], MPLUS_PRIOR_PATTERN)[, 2L]
+  label   <- sprintf("p%s%d", MPLUS_PRIOR_LABEL, seq_along(dist))
+
+  parTable$mod[isPrior] <- label
+
+  priors <- unlist(priors)
+  mod_stopif(length(priors) && (is.null(names(priors)) || any(names(priors) == "")),
+             "`priors` must be a named list (or character vector), where the names are labels!")
+
+  missing <- setdiff(names(priors), parTable$mod)
+  mod_stopif(length(missing), sprintf(
+    "Unable to find label(s) for `priors` in the model: %s", paste0(missing, collapse = ", ")
+  ))
+
+  list(
+    parTable = parTable,
+    priors   = data.frame(label = c(label, names(priors)), prior = c(dist, unname(priors)),
+                          generated = c(rep(TRUE, length(label)), rep(FALSE, length(priors))),
+                          stringsAsFactors = FALSE)
+  )
+}
+
+
+priorsToMplusModelPriors <- function(priors, names) {
+  if (!NROW(priors))
+    return(NULL)
+
+  paste0(sprintf("%s ~ %s;", names[priors$label], priors$prior), collapse = "\n")
 }
 
 
@@ -410,19 +623,25 @@ getRandomSlopesMplus <- function(parTable, multilevel) {
   mod_stopif(anyDuplicated(slopes$name),
     "Each random slope (`rv()`) must have a unique name!"
   )
+  mod_stopif(any(slopes$name %in% parTable$lhs[parTable$op == "=~"]), paste(
+    "Random slopes cannot have indicators at level 2! Use an interaction",
+    "term instead (e.g., `Y ~ X + X:W`), for a cross-level interaction."
+  ))
 
   slopes
 }
 
 
-getVariablesLevelMplus <- function(parTable, slopes = NULL) {
+getVariablesLevelMplus <- function(parTable, slopes = NULL, crossLevel = NULL) {
   intTerms <- unique(c(parTable$lhs[grepl(":", parTable$lhs)],
                        parTable$rhs[grepl(":", parTable$rhs)]))
   latent   <- unique(parTable$lhs[parTable$op == "=~"])
 
   # The random slopes are latent variables at the between level (and not
-  # variables at the within level)
-  latent <- c(latent, intersect(slopes, c(parTable$lhs, parTable$rhs)))
+  # variables at the within level). Between level latent variables used in
+  # cross-level interactions are (latent) variables in the within level
+  # interaction terms
+  latent <- c(latent, intersect(slopes, c(parTable$lhs, parTable$rhs)), crossLevel)
 
   hasRhsVar <- !parTable$op %in% c("~1", "|")
   variables <- unique(c(parTable$lhs, parTable$rhs[hasRhsVar]))
@@ -443,10 +662,13 @@ getVariablesLevelMplus <- function(parTable, slopes = NULL) {
 
 
 getLabelsMplus <- function(parTable, constraints) {
-  isLabel <- parTable$mod != "" & !canBeNumeric(parTable$mod) &
-    !grepl("^rv\\(", parTable$mod) & parTable$mod != "NA"
-
+  isLabel <- isLabelMplus(parTable$mod)
   unique(c(parTable$mod[isLabel], constraints$lhs[constraints$op == ":="]))
+}
+
+
+isLabelMplus <- function(mod) {
+  mod != "" & !canBeNumeric(mod) & !grepl("^rv\\(", mod) & mod != "NA"
 }
 
 
@@ -664,8 +886,9 @@ specifyMplusAnalysis <- function(spec,
     if (!nchar(type)) type <- "general"
   }
 
-  # Numerical integration is not used by the Bayesian estimator
-  if (is.null(algorithm) && spec$has.xwith && !isBayes)
+  # Numerical integration is not used by the Bayesian estimator. It is required
+  # for interactions between latent variables, and random slopes of latent variables
+  if (is.null(algorithm) && (spec$has.xwith || isTRUE(spec$has.latent.slope)) && !isBayes)
     algorithm <- "integration"
 
   isIntegration <- !is.null(algorithm) && grepl("integration", algorithm, ignore.case = TRUE)
@@ -703,7 +926,9 @@ specifyMplusOutput <- function(spec, analysis, output.std = TRUE) {
   isTwoLevelRandom <- grepl("twolevel", analysis$type, ignore.case = TRUE) &&
     grepl("random", analysis$type, ignore.case = TRUE)
   isBayes <- grepl("bayes", analysis$estimator, ignore.case = TRUE)
-  std     <- output.std && kway <= 2L && (!isTwoLevelRandom || isBayes)
+  # Mplus doesn't support standardized estimates with cross-level interactions
+  hasCrossLevel <- length(unlist(spec$crossLevel)) > 0L
+  std <- output.std && kway <= 2L && (!isTwoLevelRandom || isBayes) && !hasCrossLevel
 
   paste0(c("TECH1;", "TECH3;", if (std) "STANDARDIZED;"), collapse = "\n")
 }
@@ -734,22 +959,60 @@ runMplusModel <- function(input, cleanup = FALSE) {
   )
 
   # Some errors (e.g., a non-positive definite information matrix) still
-  # produce parameter estimates, in which case we only warn
-  errors <- vapply(results$errors, FUN.VALUE = character(1L),
-                   FUN = \(e) paste0(e, collapse = " "))
-  failed <- is.null(results$parameters$unstandardized)
+  # produce parameter estimates, in which case they are reported as warnings.
+  # NOTE: MplusAutomation sometimes splits a single message from Mplus into
+  # both `warnings` and `errors`, so they are reported together
+  errors   <- formatMplusMessages(results$errors)
+  messages <- formatMplusMessages(c(results$warnings, results$errors))
+  params   <- results$parameters$unstandardized
+  failed   <- is.null(params) || !any(c("se", "posterior_sd") %in% names(params))
 
-  if (failed && length(errors)) {
-    mod_msg_stop("`Mplus` returned the following error(s):", errors)
-  } else if (failed) {
+  if (failed) {
+    # E.g., non-convergence is not parsed by MplusAutomation, in which case the
+    # output only contains the starting values
+    fatal <- if (!length(errors)) getMplusFatalMessages(out)
+    file  <- if (cleanup) "Rerun with `cleanup = FALSE` and check the output file for details."
+             else sprintf("Check the output file (%s) for details.", out)
+
     mod_msg_stop("Unable to retrieve parameter estimates from `Mplus`!",
-                 sprintf("Check the output file (%s) for errors.", out))
-  } else if (length(errors)) {
-    mod_msg_warn("`Mplus` returned the following error(s):", errors)
+                 bulletsMplusMessages(unique(c(fatal, errors))), "___", file)
+
+  } else if (length(messages)) {
+    mod_msg_warn("`Mplus` returned the following warning(s):",
+                 bulletsMplusMessages(messages))
   }
 
-  input$results <- results
+  input$results  <- results
+  input$warnings <- messages
   input
+}
+
+
+formatMplusMessages <- function(messages) {
+  # Each message is a character vector of lines. The summary line in the input
+  # section (e.g., `1 WARNING(S) FOUND IN THE INPUT INSTRUCTIONS`) is removed
+  isSummary <- \(x) grepl("^\\s*\\d+ (WARNING|ERROR)\\(S\\) FOUND IN THE INPUT INSTRUCTIONS", x)
+
+  messages <- vapply(messages, FUN.VALUE = character(1L), FUN = \(lines) {
+    lines <- trimws(lines[!isSummary(lines)])
+    paste0(lines[nzchar(lines)], collapse = " ")
+  })
+
+  unique(messages[nzchar(messages)])
+}
+
+
+bulletsMplusMessages <- function(messages) {
+  # `___` forces a line break in `mod_msg()`
+  unlist(lapply(messages, \(m) c("___", "-", m)))
+}
+
+
+getMplusFatalMessages <- function(out) {
+  lines <- tryCatch(readLines(out, warn = FALSE), error = \(e) character(0L))
+  fatal <- grepl("NO CONVERGENCE|DID NOT TERMINATE NORMALLY|CONVERGENCE CRITERION IS NOT SATISFIED",
+                 lines)
+  unique(trimws(lines[fatal]))
 }
 
 
@@ -795,9 +1058,11 @@ generateRandomCharId <- function(n = 36) {
 # ──────────────────────────────────────────────────────────────────────────────
 # Reading Mplus Results
 # ──────────────────────────────────────────────────────────────────────────────
-mplusParTable <- function(params, spec) {
+mplusParTable <- function(params, spec, finalize = TRUE) {
   # Convert a parameter table from MplusAutomation (e.g.,
-  # `results$parameters$unstandardized`) into a modsem/lavaan parameter table
+  # `results$parameters$unstandardized`) into a modsem/lavaan parameter table.
+  # If `finalize = FALSE` the (internal) names of aliased latent variables are
+  # kept (to match TECH1)
   if (is.null(params) || !NROW(params))
     return(NULL)
 
@@ -875,8 +1140,18 @@ mplusParTable <- function(params, spec) {
   )[known, , drop = FALSE]
 
   parTable <- renameParTableFromMplus(parTable, spec = spec)
+  if (finalize)
+    parTable <- finalizeMplusParTable(parTable)
+
   rownames(parTable) <- NULL
 
+  parTable
+}
+
+
+finalizeMplusParTable <- function(parTable) {
+  parTable$lhs <- unaliasMplus(parTable$lhs)
+  parTable$rhs <- unaliasMplus(parTable$rhs)
   parTable
 }
 
@@ -896,9 +1171,9 @@ renameParTableFromMplus <- function(parTable, spec) {
   parTable$label[isNew] <- parTable$lhs[isNew]
 
   # Labels
+  # Generated labels (for parameters with priors) are not included
   input   <- spec$parTable
-  isLabel <- input$mod != "" & !canBeNumeric(input$mod) &
-    !grepl("^rv\\(", input$mod) & input$mod != "NA"
+  isLabel <- isLabelMplus(input$mod) & !input$mod %in% spec$priors$label[spec$priors$generated]
   input   <- input[isLabel, , drop = FALSE]
 
   key <- \(pt) paramKeysMplus(pt$lhs, pt$op, pt$rhs, pt$level)

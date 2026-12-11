@@ -349,3 +349,187 @@ if (run) {
                          sort(pt$std.error[!is.na(pt$std.error)]), tolerance = 1e-2)
   testthat::expect_no_error(capture.output(summary(fit.bayes, standardized = TRUE)))
 }
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Cross-level interactions and priors
+# ──────────────────────────────────────────────────────────────────────────────
+set.seed(83214)
+simCrossLevel <- function(K = 100, nk = 30) {
+  N  <- K * nk
+  cl <- rep(seq_len(K), each = nk)
+
+  # Between level
+  Zb <- rnorm(K, sd = 0.6)
+  Xb <- 0.3 * Zb + rnorm(K, sd = 0.4)
+  Yb <- 0.3 * Xb + 0.5 * Zb + rnorm(K, sd = 0.3)
+
+  # Within level
+  X <- rnorm(N)
+  Z <- 0.2 * X + rnorm(N, sd = sqrt(1 - 0.04))
+  Y <- 0.5 * X + 0.3 * Z + 0.4 * X * Zb[cl] + rnorm(N, sd = 0.6)
+
+  ind <- \(fw, fb, l) sapply(l, \(li) li * fw + li * fb[cl] + rnorm(K, sd = 0.3)[cl] +
+                                   rnorm(N, sd = 0.5))
+  data <- data.frame(ind(X, Xb, c(1, .8, .9)), ind(Z, Zb, c(1, .7, .8)),
+                     ind(Y, Yb, c(1, .9, .8)), rnorm(K)[cl], cl)
+  names(data) <- c("x1", "x2", "x3", "z1", "z2", "z3", "y1", "y2", "y3", "w", "cluster")
+  data
+}
+
+cl.data <- simCrossLevel()
+
+cross.level <- '
+  level: 1
+    X =~ x1 + x2 + x3
+    Z =~ z1 + z2 + z3
+    Y =~ y1 + y2 + y3
+    Y ~ X + Z + X:Zb
+  level: 2
+    X  =~ x1 + x2 + x3
+    Zb =~ z1 + z2 + z3
+    Y  =~ y1 + y2 + y3
+    Y ~ X + Zb
+'
+
+# Latent variables defined at both levels get different names in Mplus, and the
+# cross-level interaction is specified using XWITH in the within level model
+spec.cl <- specifyMplusModel(modsemify(cross.level), data = cl.data, cluster = "cluster")
+model.w <- strsplit(spec.cl$MODEL, "%BETWEEN%")[[1]][[1]]
+testthat::expect_true(grepl("XZb | X XWITH Zb;", model.w, fixed = TRUE))
+testthat::expect_true(grepl("Y ON XZb;", model.w, fixed = TRUE))
+testthat::expect_true(grepl("X_b BY x1;", spec.cl$MODEL, fixed = TRUE))
+testthat::expect_true(grepl("Y_b ON X_b;", spec.cl$MODEL, fixed = TRUE))
+testthat::expect_true(grepl("Y_b ON Zb;", spec.cl$MODEL, fixed = TRUE))
+testthat::expect_equal(spec.cl$crossLevel$latent, "Zb")
+testthat::expect_equal(spec.cl$intTerms, "X:Zb")
+testthat::expect_false(grepl("WITHIN|BETWEEN", spec.cl$VARIABLE))
+testthat::expect_equal(specifyMplusAnalysis(spec.cl)$algorithm, "integration")
+testthat::expect_null(specifyMplusAnalysis(spec.cl, estimator = "bayes")$algorithm)
+testthat::expect_false(grepl("STANDARDIZED", specifyMplusOutput(
+  spec.cl, analysis = specifyMplusAnalysis(spec.cl, estimator = "bayes")
+)))
+
+# Observed between level variables (only used in the between level model, or listed
+# in `between`) are declared as BETWEEN variables
+spec.obs <- specifyMplusModel(modsemify('
+  level: 1
+    Y =~ y1 + y2 + y3
+    X =~ x1 + x2 + x3
+    Y ~ X + z1 + X:w + z1:w + z1:v
+  level: 2
+    Yb =~ y1 + y2 + y3
+    Yb ~ w
+'), data = cbind(cl.data, v = cl.data$w), cluster = "cluster", between = "v")
+testthat::expect_true(grepl("Xw | X XWITH w;", spec.obs$MODEL, fixed = TRUE))
+testthat::expect_true(grepl("z1w = z1*w;", spec.obs$DEFINE, fixed = TRUE))
+testthat::expect_true(grepl("z1v = z1*v;", spec.obs$DEFINE, fixed = TRUE))
+testthat::expect_setequal(spec.obs$crossLevel$observed, c("w", "v"))
+testthat::expect_true(grepl("BETWEEN = (w v|v w);", spec.obs$VARIABLE))
+testthat::expect_true(grepl("WITHIN = x1 x2 x3 z1 z1w z1v;", spec.obs$VARIABLE, fixed = TRUE))
+
+# Priors
+spec.p <- specifyMplusModel(modsemify('
+  X =~ x1 + x2 + x3
+  Y =~ y1 + y2 + y3
+  Y ~ prior("N(0, 1)")*X + a*z1
+  Y ~~ prior("IG(1, 1)")*Y
+'), data = cl.data, priors = list(a = "N(0.5, 0.1)"))
+testthat::expect_true(grepl("Y ON X (p1);", spec.p$MODEL, fixed = TRUE))
+testthat::expect_true(grepl("Y (p2);", spec.p$MODEL, fixed = TRUE))
+testthat::expect_equal(spec.p$MODELPRIORS, "p1 ~ N(0, 1);\np2 ~ IG(1, 1);\na ~ N(0.5, 0.1);")
+
+# Errors
+testthat::expect_error(
+  specifyMplusModel(modsemify(sub("Y ~ X + Z + X:Zb", "Y ~ rv(\"Zb\")*X + Z", cross.level,
+                                  fixed = TRUE)), data = cl.data, cluster = "cluster"),
+  regexp = "Random slopes cannot have indicators at level 2"
+)
+testthat::expect_error(
+  specifyMplusModel(modsemify(sub("X:Zb", "X:Zb + Zb", cross.level, fixed = TRUE)),
+                    data = cl.data, cluster = "cluster"),
+  regexp = "only be\\s+used in interaction terms.*Zb"
+)
+testthat::expect_error(
+  specifyMplusModel(modsemify("Y =~ y1 + y2\n Y ~ a*x1"), data = cl.data, priors = list(b = "N(0, 1)")),
+  regexp = "Unable to find label.*b"
+)
+testthat::expect_error(
+  modsem_mplus("Y =~ y1 + y2\n Y ~ prior(\"N(0, 1)\")*x1", data = cl.data),
+  regexp = "Priors can only be specified"
+)
+
+if (run) {
+  fit.cl <- suppressWarnings(
+    modsem_mplus(cross.level, data = cl.data, cluster = "cluster",
+                 estimator = "bayes", cleanup = TRUE,
+                 analysis.options = list(bseed = 123, fbiterations = 4000))
+  )
+
+  pt  <- parameter_estimates(fit.cl)
+  est <- \(lhs, op, rhs, level = 1L)
+    pt$est[pt$lhs == lhs & pt$op == op & pt$rhs == rhs & pt$level == level]
+
+  # NOTE: The between level factor (`Zb`) mixes poorly in Mplus (Bayes) when it is
+  # part of a (within level) XWITH term, so we only check that the interaction
+  # effect is clearly positive
+  testthat::expect_equal(est("Y", "~", "X"), 0.5, tolerance = 0.1)
+  testthat::expect_equal(est("Y", "~", "Z"), 0.3, tolerance = 0.1)
+  testthat::expect_gt(pt$ci.lower[pt$rhs == "X:Zb"], 0)
+  testthat::expect_length(est("Y", "~", "Zb"), 0L)
+  testthat::expect_false(any(grepl("|", c(pt$lhs, pt$rhs), fixed = TRUE)))
+  testthat::expect_equal(NROW(vcov(fit.cl)), length(coef(fit.cl)))
+  testthat::expect_false(anyNA(vcov(fit.cl)))
+  testthat::expect_no_error(capture.output(summary(fit.cl)))
+
+  # A (very) informative prior shrinks the estimate towards the prior mean
+  fit.p <- suppressWarnings(
+    modsem_mplus(sub("Y ~ X + Z", "Y ~ X + b*Z", cross.level, fixed = TRUE),
+                 data = cl.data, cluster = "cluster", estimator = "bayes",
+                 priors = list(b = "N(0, 0.00001)"), cleanup = TRUE,
+                 analysis.options = list(bseed = 123, fbiterations = 4000))
+  )
+  pt.p <- parameter_estimates(fit.p)
+  b    <- pt.p[pt.p$label == "b", ]
+  testthat::expect_lt(abs(b$est), 0.05)
+}
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Warnings and errors from Mplus
+# ──────────────────────────────────────────────────────────────────────────────
+testthat::expect_equal(
+  formatMplusMessages(list(
+    c("Data set contains cases with missing on all variables.",
+      "   1 WARNING(S) FOUND IN THE INPUT INSTRUCTIONS"),
+    c("WARNING:  THE LATENT VARIABLE COVARIANCE MATRIX (PSI) IS NOT POSITIVE", "DEFINITE."),
+    c("  1 WARNING(S) FOUND IN THE INPUT INSTRUCTIONS")
+  )),
+  c("Data set contains cases with missing on all variables.",
+    "WARNING:  THE LATENT VARIABLE COVARIANCE MATRIX (PSI) IS NOT POSITIVE DEFINITE.")
+)
+testthat::expect_equal(formatMplusMessages(list()), character(0L))
+
+if (run) {
+  set.seed(1)
+  f <- rnorm(300)
+  heywood <- data.frame(x1 = f + rnorm(300, sd = .5), x2 = f + rnorm(300, sd = .5),
+                        y1 = f + rnorm(300, sd = .5), y2 = f + rnorm(300, sd = .5),
+                        z1 = rnorm(300), z2 = rnorm(300))
+  m.heywood <- 'X =~ x1 + x2\n Y =~ y1 + y2\n Z =~ z1 + z2\n Y ~ X + Z\n X ~~ Z'
+
+  testthat::expect_warning(
+    fit.hw <- modsem_mplus(m.heywood, data = heywood, cleanup = TRUE),
+    regexp = "NOT POSITIVE"
+  )
+  testthat::expect_true(any(grepl("NEGATIVE RESIDUAL VARIANCE", fit.hw$info$warnings)))
+  testthat::expect_output(print(summary(fit.hw)), "Warnings from Mplus")
+
+  testthat::expect_error(
+    modsem_mplus('X =~ x1 + x2\n Y =~ y1 + y2\n Y ~ X', data = oneInt, cleanup = TRUE,
+                 analysis.options = list(iterations = 1)),
+    regexp = "NO CONVERGENCE"
+  )
+
+  testthat::expect_length(fit.ml$info$warnings, 0L)
+}
