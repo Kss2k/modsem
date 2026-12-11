@@ -968,6 +968,7 @@ finalizeModelEstimatesDA <- function(model,
     type.estimates   = "unstandardized",
     info.quad        = getQuadInfo(quad = P$quad, method = method),
     FIM              = FIMo$FIM,
+    hessian          = FIMo$hessian,
     vcov.all         = FIMo$vcov.all,
     vcov.free        = FIMo$vcov.free,
     information      = FIMo$type

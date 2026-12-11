@@ -57,6 +57,7 @@ calcFIM_da <- function(model,
   )
 
 
+  H <- NULL
   if (robust.se) {
     mod_warnif(hessian && FIM == "observed",
            paste0("`robust.se = TRUE` should not be paired with ",
@@ -80,8 +81,9 @@ calcFIM_da <- function(model,
   rawLabels    <- colnames(vcov.all)
   dimnames(vcov.all) <- list(lavLabels, lavLabels)
   dimnames(I) <- dimnames(vcov) <- list(subLavLabels, subLavLabels)
+  if (!is.null(H)) dimnames(H) <- list(subLavLabels, subLavLabels)
 
-  list(FIM = I, vcov.all = vcov.all, vcov.free = vcov, type = FIM,
+  list(FIM = I, hessian = H, vcov.all = vcov.all, vcov.free = vcov, type = FIM,
        raw.labels = rawLabels, n.additions = nAdditions)
 }
 
