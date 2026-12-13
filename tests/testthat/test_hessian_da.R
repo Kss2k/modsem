@@ -52,8 +52,9 @@ for (method in c("lms", "qml")) {
   # expected information
   fit <- modsem(m1, data = oneInt, method = method, FIM = "expected",
                 robust.se = TRUE)
-  testthat::expect_true(is.matrix(modsem_inspect(fit, "information.hessian")))
-  testthat::expect_null(modsem_inspect(fit, "information.opg"))
+  testthat::expect_null(modsem_inspect(fit, "information.hessian"))
+  testthat::expect_equal(strip(modsem_inspect(fit, "information.opg")),
+                         strip(fit$FIM))
 
   # no warnings for missing (NULL) fields in default
   testthat::expect_no_warning(modsem_inspect(fit))

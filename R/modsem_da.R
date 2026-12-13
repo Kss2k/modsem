@@ -96,6 +96,11 @@
 #' @param calc.se should standard errors be computed? \strong{NOTE}: If \code{FALSE}, the information matrix will not be computed either.
 #'
 #' @param FIM should the Fisher information matrix be calculated using the observed or expected values? Must be either \code{"observed"} or \code{"expected"}.
+#'   The expected information matrix is approximated by the outer product of the scores,
+#'   evaluated on simulated (or resampled) data. If \code{EFIM.parametric = TRUE} the
+#'   simulated data is complete, such that the expected information is likely too large
+#'   if there is missing data. For \code{method = "qml"} the quasi-likelihood is an
+#'   approximation, and the information matrix equality does not hold exactly.
 #'
 #' @param EFIM.S if the expected Fisher information matrix is computed, \code{EFIM.S} selects the number of Monte Carlo samples. Defaults to 100.
 #'   \strong{NOTE}: This number should likely be increased for better estimates (e.g., 1000), but it might drasticly increase computation time.
@@ -126,10 +131,11 @@
 #'   fischer information matrix.
 #'
 #' @param robust.se should robust standard errors be computed, using the sandwich estimator?
-#'   If \code{TRUE}, the negative Hessian ("bread") is always computed, and the
-#'   information matrix specified by \code{FIM} and \code{OFIM.hessian} is used as
-#'   the "meat". Both can be retrieved afterwards using
-#'   \code{modsem_inspect(fit, c("information.hessian", "information"))}.
+#'   If \code{TRUE}, the "bread" is the negative Hessian (\code{FIM = "observed"}) or the
+#'   expected information matrix (\code{FIM = "expected"}), and the "meat" is the outer
+#'   product of the individual (or cluster-aggregated, if \code{cluster} is specified)
+#'   score vectors. The "meat" can be retrieved afterwards using
+#'   \code{modsem_inspect(fit, "information")}.
 #'
 #' @param max.iter maximum number of iterations.
 #'
