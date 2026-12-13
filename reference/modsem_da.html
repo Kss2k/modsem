@@ -299,7 +299,12 @@ but is unlikely to make results more accurate or closer to those from
 
 
 <dt id="arg-fim">FIM<a class="anchor" aria-label="anchor" href="#arg-fim"></a></dt>
-<dd><p>should the Fisher information matrix be calculated using the observed or expected values? Must be either <code>"observed"</code> or <code>"expected"</code>.</p></dd>
+<dd><p>should the Fisher information matrix be calculated using the observed or expected values? Must be either <code>"observed"</code> or <code>"expected"</code>.
+The expected information matrix is approximated by the outer product of the scores,
+evaluated on simulated (or resampled) data. If <code>EFIM.parametric = TRUE</code> the
+simulated data is complete, such that the expected information is likely too large
+if there is missing data. For <code>method = "qml"</code> the quasi-likelihood is an
+approximation, and the information matrix equality does not hold exactly.</p></dd>
 
 
 <dt id="arg-efim-s">EFIM.S<a class="anchor" aria-label="anchor" href="#arg-efim-s"></a></dt>
@@ -332,7 +337,12 @@ normality assumptions are violated, <code>EFIM.parametric = FALSE</code> might b
 
 
 <dt id="arg-robust-se">robust.se<a class="anchor" aria-label="anchor" href="#arg-robust-se"></a></dt>
-<dd><p>should robust standard errors be computed, using the sandwich estimator?</p></dd>
+<dd><p>should robust standard errors be computed, using the sandwich estimator?
+If <code>TRUE</code>, the "bread" is the negative Hessian (<code>FIM = "observed"</code>) or the
+expected information matrix (<code>FIM = "expected"</code>), and the "meat" is the outer
+product of the individual (or cluster-aggregated, if <code>cluster</code> is specified)
+score vectors. The "meat" can be retrieved afterwards using
+<code>modsem_inspect(fit, "information")</code>.</p></dd>
 
 
 <dt id="arg-r-max">R.max<a class="anchor" aria-label="anchor" href="#arg-r-max"></a></dt>
