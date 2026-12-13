@@ -196,6 +196,7 @@ fitsToken.LavOperator <- function(token, nextChar) {
          "<=" = TRUE,
          "<~" = TRUE,
          ":~" = TRUE,
+         "++" = TRUE,
          FALSE)
 }
 
@@ -249,6 +250,7 @@ assignSubClass.LavOperator <- function(token) {
           "|"  = {subClass <- "LavThreshold";   priority <- 0},
           "<~" = {subClass <- "LavMeasure";     priority <- 0},
           ":~" = {subClass <- "PlsPrior";       priority <- 0},
+          "++" = {subClass <- "LavRange";       priority <- 2},
           mod_msg_stop(
             paste0("Unrecognized operator: ", highlightErrorToken(token)),
             only.format.header = TRUE

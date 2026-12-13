@@ -110,7 +110,87 @@ evalToken.LavAdd <- function(token, lhs, rhs) {
 
 
 #' @export
+evalToken.LavRange <- function(token, lhs, rhs) {
+  if (is.null(rhs)) {
+    mod_msg_stop(
+      paste0("Expected token after `++` ", highlightErrorToken(token)),
+      only.format.header = TRUE
+    )
+
+  } else if (is.null(lhs)) {
+    mod_msg_stop(
+      paste0("Expected token before `++` ", highlightErrorToken(token)),
+      only.format.header = TRUE
+    )
+  }
+
+  mod_stopif(length(rhs) != 1 || !is.LavToken(rhs),
+    "Expected a single right hand side token!",
+    highlightErrorToken(token), only.format.header = TRUE
+  )
+
+  mod_stopif(length(lhs) != 1 || !is.LavToken(lhs),
+    "Expected a single left hand side token!",
+    highlightErrorToken(token), only.format.header = TRUE
+  )
+
+  mod_stopif(grepl(":", lhs) || grepl(":", rhs),
+    "Ranges (`++`) can not be combined with interaction terms (`:`)!",
+    highlightErrorToken(token), only.format.header = TRUE
+  )
+
+  parsedLhs <- getTokenPrefixAndNumber(lhs)
+  mod_stopif(is.na(parsedLhs$prefix) || is.na(parsedLhs$number),
+    "Left hand side token cannot be decomposed into a prefix and number!",
+    highlightErrorToken(lhs), only.format.header = TRUE
+  )
+
+  parsedRhs <- getTokenPrefixAndNumber(rhs)
+  mod_stopif(is.na(parsedRhs$prefix) || is.na(parsedRhs$number),
+    "Right hand side token cannot be decomposed into a prefix and number!",
+    highlightErrorToken(rhs), only.format.header = TRUE
+  )
+
+  mod_stopif(parsedLhs$prefix != parsedRhs$prefix,
+    "Right hand side and left hand side tokens don't share a prefix!",
+    highlightErrorToken(lhs), only.format.header = TRUE
+  )
+
+  range <- seq(as.integer(parsedLhs$number), as.integer(parsedRhs$number))
+
+  # keep zero-padding, e.g., x01++x10 -> x01, x02, ..., x10
+  if (startsWith(parsedLhs$number, "0") || startsWith(parsedRhs$number, "0")) {
+    width <- max(nchar(parsedLhs$number), nchar(parsedRhs$number))
+    range <- formatC(range, width = width, flag = "0")
+  }
+
+  out <- vector("list", length(range))
+
+  for (i in seq_along(range)) {
+    token.i <- paste0(parsedLhs$prefix, range[[i]])
+    attributes(token.i) <- attributes(lhs)
+    out[[i]] <- token.i
+  }
+
+  out
+}
+
+
+getTokenPrefixAndNumber <- function(token) {
+  number <- stringr::str_extract(token, "[0-9]+$")
+  k <- max(nchar(number), 0, na.rm = TRUE)
+  n <- nchar(token)
+  prefix <- if (k >= n) NA else substr(token, 1, nchar(token) - k)
+  list(prefix = prefix, number = number)
+}
+
+
+#' @export
 evalToken.LavModify <- function(token, lhs, rhs) {
+  # apply modifier to each element of an expanded range (e.g., 0.5*x1++x3)
+  if (is.list(rhs) && !is.LavToken(rhs))
+    return(lapply(rhs, FUN = structure, modifier = lhs))
+
   structure(rhs, modifier = lhs)
 }
 
