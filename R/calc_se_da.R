@@ -13,7 +13,8 @@ calcFIM_da <- function(model,
                        R.max = 1e6,
                        verbose = FALSE,
                        cr1s = TRUE) {
-  if (!calc.se) return(list(FIM = NULL, vcov = NULL, vcov.sub = NULL, type = "none",
+  if (!calc.se) return(list(FIM = NULL, FIM.hessian = NULL, FIM.opg = NULL,
+                            vcov = NULL, vcov.sub = NULL, type = "none",
                             raw.labels = names(theta), n.additions = 0))
   if (verbose) printf("Calculating standard errors (%s)\n", FIM)
 
@@ -57,15 +58,30 @@ calcFIM_da <- function(model,
   )
 
 
-  if (robust.se) {
-    mod_warnif(hessian && FIM == "observed",
-           paste0("`robust.se = TRUE` should not be paired with ",
-                  "`OFIM.hessian = TRUE` and `FIM = \"observed\"`"))
-    H <- calcHessian(model, theta = theta, method = method,
-                     epsilon = epsilon, P = P)
-    invH <- solveFIM(H, NA__ = NA__)
+  # Keep track of which matrices have been computed, so that they
+  # can be returned to the user
+  isObserved <- FIM == "observed"
+  H   <- if (isObserved && hessian)  I else NULL # negative hessian
+  OPG <- if (isObserved && !hessian) I else NULL # outer product of scores
 
-    vcov <- invH %*% I %*% invH
+  if (robust.se) {
+    # bread: negative hessian (observed) or expected information (expected)
+    # meat:  outer product of the (cluster-aggregated) scores
+    if (isObserved && is.null(H))
+      H <- calcHessian(model, theta = theta, method = method,
+                       epsilon = epsilon, P = P)
+
+    if (is.null(OPG)) OPG <- switch(method,
+      lms = calcOFIM_LMS(model, theta = theta, epsilon = epsilon, P = P,
+                         robust.se = TRUE, cluster = cluster.vec, cr1s = cr1s),
+      qml = calcOFIM_QML(model, theta = theta, epsilon = epsilon,
+                         robust.se = TRUE, cluster = cluster.vec, cr1s = cr1s)
+    )
+
+    invB <- solveFIM(if (isObserved) H else I, NA__ = NA__)
+    I    <- OPG
+
+    vcov <- invB %*% I %*% invB
 
   } else {
     vcov <- solveFIM(I, NA__ = NA__)
@@ -80,9 +96,12 @@ calcFIM_da <- function(model,
   rawLabels    <- colnames(vcov.all)
   dimnames(vcov.all) <- list(lavLabels, lavLabels)
   dimnames(I) <- dimnames(vcov) <- list(subLavLabels, subLavLabels)
+  if (!is.null(H))   dimnames(H)   <- list(subLavLabels, subLavLabels)
+  if (!is.null(OPG)) dimnames(OPG) <- list(subLavLabels, subLavLabels)
 
-  list(FIM = I, vcov.all = vcov.all, vcov.free = vcov, type = FIM,
-       raw.labels = rawLabels, n.additions = nAdditions)
+  list(FIM = I, FIM.hessian = H, FIM.opg = OPG, vcov.all = vcov.all,
+       vcov.free = vcov, type = FIM, raw.labels = rawLabels,
+       n.additions = nAdditions)
 }
 
 
@@ -336,13 +355,14 @@ calcEFIM_LMS <- function(model,
                          verbose    = FALSE,
                          R.max      = 1e6,
                          P          = NULL) {
-  k <- length(theta) # number of free parameters
-  N <- sum(vapply(model$models, FUN.VALUE = numeric(1L), FUN = \(sub) sub$data$n))
-  G <- model$info$n.groups
-  R <- min(R.max, N * S)
-  R <- R - R %% G # make R divisble by the number of groups
-  R.g <- R / G
-  mod_warnif(R.max <= N, "R.max is less than N!")
+  N.g <- vapply(model$models, FUN.VALUE = numeric(1L), FUN = \(sub) sub$data$n)
+  N   <- sum(N.g)
+  # each group is replicated m times, such that groups are weighted by N.g
+  m   <- max(1, floor(min(R.max, N * S) / N))
+  R.g <- N.g * m
+
+  mod_warnif(R.max < N, "R.max is less than N, using R = N!")
+  warnEFIM_FIML(model, parametric = parametric)
 
   ovs <- colnames(model$models[[1L]]$data$data.full)
 
@@ -352,14 +372,16 @@ calcEFIM_LMS <- function(model,
 
     for (g in seq_len(model$info$n.groups)) {
       parTable.g <- modelToParTable(finalModel$models[[g]], method = "lms")
-      sample.g   <- simulateDataParTable(parTable.g, N = R.g, colsOVs = ovs)$OV[[1L]]
+      sample.g   <- simulateDataParTable(parTable.g, N = R.g[[g]], colsOVs = ovs)$OV[[1L]]
 
       model$models[[g]]$data <- patternizeMissingDataFIML(sample.g)
     }
 
   } else for (g in seq_len(model$info$n.groups)) {
     data.g   <- model$models[[g]]$data$data.full
-    sample.g <- data.g[sample(NROW(data.g), R.g, replace = TRUE), , drop = FALSE]
+    idx      <- sample(NROW(data.g), R.g[[g]], replace = TRUE)
+    sample.g <- data.g[idx, , drop = FALSE]
+    attr(sample.g, "weights") <- attr(data.g, "weights")[idx]
     model$models[[g]]$data <- patternizeMissingDataFIML(sample.g)
   }
 
@@ -376,34 +398,32 @@ calcEFIM_LMS <- function(model,
                                 epsilon = epsilon)      # R × k matrix
   })
 
-  I <- matrix(0, nrow = k, ncol = k)
-  for (i in seq_len(S)) {
-    if (R == N * S) {
-      # non-overlapping split
-      idx1 <- (i - 1) * N + 1
-      sub  <- idx1:(idx1 + N - 1)
-    } else {
-      sub <- sample(R, N)
-    }
-
-    I <- I + crossprod(J[sub, , drop = FALSE])
-  }
-
-  I / S
+  crossprod(J) / m
 }
 
 
-calcEFIM_QML <- function(model, theta, data, S = 100,
+warnEFIM_FIML <- function(model, parametric = TRUE) {
+  is.fiml <- vapply(model$models, FUN.VALUE = logical(1L),
+                    FUN = \(sub) isTRUE(sub$data$is.fiml))
+
+  mod_warnif(parametric && any(is.fiml),
+             paste0("The expected information matrix is based on complete data, ",
+                    "and is likely too large when there is missing data!\n",
+                    "Consider using `FIM = \"observed\"` instead."))
+}
+
+
+calcEFIM_QML <- function(model, theta, S = 100,
                          parametric = TRUE, epsilon = 1e-8, verbose = FALSE,
                          R.max = 1e6) {
-  k <- length(theta) # number of free parameters
-  N <- sum(vapply(model$models, FUN.VALUE = numeric(1L), FUN = \(sub) sub$data$n))
-  G <- model$info$n.groups
-  R <- min(R.max, N * S)
-  R <- R - R %% G # make R divisble by the number of groups
-  R.g <- R / G
+  N.g <- vapply(model$models, FUN.VALUE = numeric(1L), FUN = \(sub) sub$data$n)
+  N   <- sum(N.g)
+  # each group is replicated m times, such that groups are weighted by N.g
+  m   <- max(1, floor(min(R.max, N * S) / N))
+  R.g <- N.g * m
 
-  mod_warnif(R.max <= N, "R.max is less than N!")
+  mod_warnif(R.max < N, "R.max is less than N, using R = N!")
+  warnEFIM_FIML(model, parametric = parametric)
 
   ovs <- colnames(model$models[[1L]]$data$data.full)
 
@@ -413,21 +433,23 @@ calcEFIM_QML <- function(model, theta, data, S = 100,
 
     for (g in seq_len(model$info$n.groups)) {
       parTable.g <- modelToParTable(finalModel$models[[g]], method = "qml")
-      sample.g   <- simulateDataParTable(parTable.g, N = R.g, colsOVs = ovs)$OV[[1L]]
+      sample.g   <- simulateDataParTable(parTable.g, N = R.g[[g]], colsOVs = ovs)$OV[[1L]]
 
       model$models[[g]]$data <- patternizeMissingDataFIML(sample.g)
     }
 
   } else for (g in seq_len(model$info$n.groups)) {
     data.g   <- model$models[[g]]$data$data.full
-    sample.g <- data.g[sample(NROW(data.g), R.g, replace = TRUE), , drop = FALSE]
+    idx      <- sample(NROW(data.g), R.g[[g]], replace = TRUE)
+    sample.g <- data.g[idx, , drop = FALSE]
+    attr(sample.g, "weights") <- attr(data.g, "weights")[idx]
     model$models[[g]]$data <- patternizeMissingDataFIML(sample.g)
   }
 
   for (g in seq_along(model$models)) {
     if (!is.null(model$models[[g]]$matrices$fullU)) {
       fullU     <- model$models[[g]]$matrices$fullU
-      fullU_New <- fullU[rep(seq_len(NROW(fullU)), length.out = R.g), , drop = FALSE]
+      fullU_New <- fullU[rep(seq_len(NROW(fullU)), length.out = R.g[[g]]), , drop = FALSE]
 
       model$models[[g]]$matrices$fullU <- fullU_New
     }
@@ -438,20 +460,7 @@ calcEFIM_QML <- function(model, theta, data, S = 100,
                              epsilon = epsilon)
   })
 
-  I <- matrix(0, nrow = k, ncol = k)
-  for (i in seq_len(S)) {
-    if (R == N * S) {
-      # non-overlapping split
-      idx1 <- (i - 1) * N + 1
-      sub  <- idx1:(idx1 + N - 1)
-    } else {
-      sub <- sample(R, N)
-    }
-
-    I <- I + crossprod(J[sub, , drop = FALSE])
-  }
-
-  I / S
+  crossprod(J) / m
 }
 
 

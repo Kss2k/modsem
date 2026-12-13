@@ -740,7 +740,22 @@ var_interactions.modsem_da <- function(object, ...) {
 #' \describe{
 #'   \item{\code{"coefficients.free"}}{Free parameter values.}
 #'   \item{\code{"vcov.free"}}{Variance–covariance of free coefficients only.}
-#'   \item{\code{"information"}}{Fisher information matrix.}
+#'   \item{\code{"information"}}{Information matrix used when computing the standard errors.
+#'     Depending on \code{FIM} and \code{OFIM.hessian} this is either the negative Hessian
+#'     (\code{FIM = "observed"}, \code{OFIM.hessian = TRUE}), the outer product of the
+#'     individual score vectors (\code{FIM = "observed"}, \code{OFIM.hessian = FALSE}),
+#'     or the expected Fisher information matrix (\code{FIM = "expected"}). Note that if
+#'     \code{robust.se = TRUE} this is the "meat" of the sandwich estimator, not the "bread".}
+#'   \item{\code{"information.hessian"}}{Negative Hessian of the log-likelihood (observed
+#'     information matrix), evaluated at the parameter estimates. Only available if it
+#'     has been computed (i.e., if \code{FIM = "observed"} and either \code{robust.se = TRUE}
+#'     or \code{OFIM.hessian = TRUE}), otherwise \code{NULL}.}
+#'   \item{\code{"information.opg"}}{Outer product of the individual score vectors
+#'     (aggregated by cluster, if \code{cluster} is specified). Only available if
+#'     \code{robust.se = TRUE}, or \code{FIM = "observed"} and \code{OFIM.hessian = FALSE},
+#'     otherwise \code{NULL}.}
+#'   \item{\code{"hessian"}}{Hessian of the log-likelihood (i.e.,
+#'     \code{-information.hessian}), otherwise \code{NULL}.}
 #'   \item{\code{"loglik"}}{Log-likelihood.}
 #'   \item{\code{"iterations"}}{Optimiser iteration count.}
 #'   \item{\code{"convergence"}}{\code{TRUE}/\code{FALSE} indicating whether the model converged.}
