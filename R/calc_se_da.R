@@ -13,7 +13,8 @@ calcFIM_da <- function(model,
                        R.max = 1e6,
                        verbose = FALSE,
                        cr1s = TRUE) {
-  if (!calc.se) return(list(FIM = NULL, vcov = NULL, vcov.sub = NULL, type = "none",
+  if (!calc.se) return(list(FIM = NULL, FIM.hessian = NULL, FIM.opg = NULL,
+                            vcov = NULL, vcov.sub = NULL, type = "none",
                             raw.labels = names(theta), n.additions = 0))
   if (verbose) printf("Calculating standard errors (%s)\n", FIM)
 
@@ -57,13 +58,18 @@ calcFIM_da <- function(model,
   )
 
 
-  H <- NULL
+  # Keep track of which matrices have been computed, so that they
+  # can be returned to the user
+  isObserved <- FIM == "observed"
+  H   <- if (isObserved && hessian)  I else NULL # negative hessian
+  OPG <- if (isObserved && !hessian) I else NULL # outer product of scores
+
   if (robust.se) {
-    mod_warnif(hessian && FIM == "observed",
+    mod_warnif(hessian && isObserved,
            paste0("`robust.se = TRUE` should not be paired with ",
                   "`OFIM.hessian = TRUE` and `FIM = \"observed\"`"))
-    H <- calcHessian(model, theta = theta, method = method,
-                     epsilon = epsilon, P = P)
+    if (is.null(H)) H <- calcHessian(model, theta = theta, method = method,
+                                     epsilon = epsilon, P = P)
     invH <- solveFIM(H, NA__ = NA__)
 
     vcov <- invH %*% I %*% invH
@@ -81,10 +87,12 @@ calcFIM_da <- function(model,
   rawLabels    <- colnames(vcov.all)
   dimnames(vcov.all) <- list(lavLabels, lavLabels)
   dimnames(I) <- dimnames(vcov) <- list(subLavLabels, subLavLabels)
-  if (!is.null(H)) dimnames(H) <- list(subLavLabels, subLavLabels)
+  if (!is.null(H))   dimnames(H)   <- list(subLavLabels, subLavLabels)
+  if (!is.null(OPG)) dimnames(OPG) <- list(subLavLabels, subLavLabels)
 
-  list(FIM = I, hessian = H, vcov.all = vcov.all, vcov.free = vcov, type = FIM,
-       raw.labels = rawLabels, n.additions = nAdditions)
+  list(FIM = I, FIM.hessian = H, FIM.opg = OPG, vcov.all = vcov.all,
+       vcov.free = vcov, type = FIM, raw.labels = rawLabels,
+       n.additions = nAdditions)
 }
 
 

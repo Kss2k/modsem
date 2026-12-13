@@ -195,7 +195,11 @@ simulated parametrically (simulated based on the assumptions and implied paramet
 from the model), or non-parametrically (stochastically sampled)? If you believe that
 normality assumptions are violated, \code{EFIM.parametric = FALSE} might be the better option.}
 
-\item{robust.se}{should robust standard errors be computed, using the sandwich estimator?}
+\item{robust.se}{should robust standard errors be computed, using the sandwich estimator?
+If \code{TRUE}, the negative Hessian ("bread") is always computed, and the
+information matrix specified by \code{FIM} and \code{OFIM.hessian} is used as
+the "meat". Both can be retrieved afterwards using
+\code{modsem_inspect(fit, c("information.hessian", "information"))}.}
 
 \item{R.max}{Maximum population size (not sample size) used in the calculated of the expected
 fischer information matrix.}

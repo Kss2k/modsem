@@ -126,6 +126,10 @@
 #'   fischer information matrix.
 #'
 #' @param robust.se should robust standard errors be computed, using the sandwich estimator?
+#'   If \code{TRUE}, the negative Hessian ("bread") is always computed, and the
+#'   information matrix specified by \code{FIM} and \code{OFIM.hessian} is used as
+#'   the "meat". Both can be retrieved afterwards using
+#'   \code{modsem_inspect(fit, c("information.hessian", "information"))}.
 #'
 #' @param max.iter maximum number of iterations.
 #'

@@ -193,20 +193,23 @@ modsem_inspect_da <- function(model,
   res.ov.val       <- collapseField("res.ov")
 
   info <- list(
-     N                 = N.val,
-     vcov.all          = .modsemMatrix(model$vcov.all, symmetric = TRUE),
-     vcov.free         = .modsemMatrix(model$vcov.free, symmetric = TRUE),
-     information       = .modsemMatrix(model$FIM, symmetric = TRUE),
-     data              = data.val,
-     coefficients.all  = .modsemVector(model$coefs.all),
-     coefficients.free = .modsemVector(model$coefs.free),
-     partable          = parameter_estimates(model, is.public = is.public),
-     partable.input    = model$originalParTable,
-     loglik            = model$logLik,
-     iterations        = model$iterations,
-     convergence       = model$convergence,
-     ovs               = ovs,
-     quadrature        = model$info.quad,
+     N                   = N.val,
+     vcov.all            = .modsemMatrix(model$vcov.all, symmetric = TRUE),
+     vcov.free           = .modsemMatrix(model$vcov.free, symmetric = TRUE),
+     information         = .modsemMatrix(model$FIM, symmetric = TRUE),
+     information.hessian = .modsemMatrix(model$FIM.hessian, symmetric = TRUE),
+     information.opg     = .modsemMatrix(model$FIM.opg, symmetric = TRUE),
+     hessian             = .modsemMatrix(if (!is.null(model$FIM.hessian)) -model$FIM.hessian, symmetric = TRUE),
+     data                = data.val,
+     coefficients.all    = .modsemVector(model$coefs.all),
+     coefficients.free   = .modsemVector(model$coefs.free),
+     partable            = parameter_estimates(model, is.public = is.public),
+     partable.input      = model$originalParTable,
+     loglik              = model$logLik,
+     iterations          = model$iterations,
+     convergence         = model$convergence,
+     ovs                 = ovs,
+     quadrature          = model$info.quad,
 
      ngroups     = model$model$info$n.groups,
      group       = model$args$group,
@@ -277,7 +280,8 @@ modsem_inspect_da <- function(model,
   }
 
   nullvalues <- vapply(fields, FUN.VALUE = logical(1L), FUN = is.null)
-  okifnull   <- names(fields) %in% c("group", "group.label")
+  okifnull   <- names(fields) %in% c("group", "group.label", "hessian",
+                                      "information.hessian", "information.opg")
 
   mod_warnif(any(nullvalues & !okifnull),
          "Some fields in `modsem_inspect()` could not be retrieved!")

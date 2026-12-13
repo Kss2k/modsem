@@ -242,6 +242,8 @@ modsem_mimput_modsem_da <- function(model.syntax,
   fit.out$parTable        <- parTable
   fit.out$information     <- sprintf("Rubin-corrected (m=%d)", m)
   fit.out$FIM             <- solve(vcov.free)
+  fit.out$FIM.hessian     <- NULL # not pooled across imputations
+  fit.out$FIM.opg         <- NULL
   fit.out$theta           <- apply(THETA, MARGIN = 2, FUN = mean, na.rm = TRUE)
   fit.out$iterations      <- sum(getScalarFit(fits, field = "iterations"))
   fit.out$logLik          <- mean(getScalarFit(fits, field = "logLik"))
