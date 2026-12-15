@@ -159,7 +159,7 @@ evalToken.LavRange <- function(token, lhs, rhs) {
   range <- seq(as.integer(parsedLhs$number), as.integer(parsedRhs$number))
 
   # keep zero-padding, e.g., x01++x10 -> x01, x02, ..., x10
-  if (startsWith(parsedLhs$number, "0") || startsWith(parsedRhs$number, "0")) {
+  if (isZeroPadded(parsedLhs$number) || isZeroPadded(parsedRhs$number)) {
     width <- max(nchar(parsedLhs$number), nchar(parsedRhs$number))
     range <- formatC(range, width = width, flag = "0")
   }
@@ -173,6 +173,11 @@ evalToken.LavRange <- function(token, lhs, rhs) {
   }
 
   out
+}
+
+
+isZeroPadded <- function(number) {
+  nchar(number) > 1 && startsWith(number, "0")
 }
 
 

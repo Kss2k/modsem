@@ -127,6 +127,7 @@ testthat::expect_equal(modsemify('X =~ x11++x6')$rhs, paste0("x", seq(11, 6)))
 testthat::expect_equal(modsemify('X =~ x1++x1')$rhs, "x1")
 testthat::expect_equal(modsemify('X =~ x08++x10')$rhs, c("x08", "x09", "x10"))
 testthat::expect_equal(modsemify('X1++X3 =~ y1')$lhs, c("X1", "X2", "X3"))
+testthat::expect_equal(modsemify('X =~ x0++x10')$rhs, paste0("x", seq(0, 10)))
 
 pt <- modsemify('X =~ 0.5*x1++x3 + y1')
 testthat::expect_equal(pt$rhs, c("x1", "x2", "x3", "y1"))
