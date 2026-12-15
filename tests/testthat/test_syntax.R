@@ -120,3 +120,35 @@ X =~ x1 + x2 +
 '
 rebuiltLine <- paste0(getLines(m)[[2]], collapse="") # check that `+\n+` -> `+ +`, not `++`
 testthat::expect_true(!any(grepl("\\+\\+", rebuiltLine)))
+
+
+testthat::expect_equal(modsemify('X =~ x1++x11')$rhs, paste0("x", seq(1, 11)))
+testthat::expect_equal(modsemify('X =~ x11++x6')$rhs, paste0("x", seq(11, 6)))
+testthat::expect_equal(modsemify('X =~ x1++x1')$rhs, "x1")
+testthat::expect_equal(modsemify('X =~ x08++x10')$rhs, c("x08", "x09", "x10"))
+testthat::expect_equal(modsemify('X1++X3 =~ y1')$lhs, c("X1", "X2", "X3"))
+testthat::expect_equal(modsemify('X =~ x0++x10')$rhs, paste0("x", seq(0, 10)))
+
+pt <- modsemify('X =~ 0.5*x1++x3 + y1')
+testthat::expect_equal(pt$rhs, c("x1", "x2", "x3", "y1"))
+testthat::expect_equal(pt$mod, c("0.5", "0.5", "0.5", ""))
+
+testthat::expect_error(
+  modsemify('y++y1'),
+  regexp = ".*cannot be decomposed.*"
+)
+
+testthat::expect_error(
+  modsemify('x2++y1'),
+  regexp = ".*tokens don't share a prefix.*"
+)
+
+testthat::expect_error(
+  modsemify('Y ~ x1++x2:z1'),
+  regexp = ".*can not be combined with interaction terms.*"
+)
+
+testthat::expect_error(
+  modsemify('X =~ x1++x2 ++ x3'),
+  regexp = ".*Expected a single right hand side token.*"
+)
