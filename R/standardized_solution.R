@@ -470,12 +470,26 @@ correctStdSolutionCOEFS <- function(parTable,
     sds   <- sqrt(vars)
 
     rowsXZ <- parTable[parTable$rhs == XZ & parTable$op == "~", , drop = FALSE]
-    Y <- rowsXZ$lhs[[1]]
 
-    if (!length(Y)) {
+    if (!NROW(rowsXZ)) {
       mod_msg_warn(paste0("No endogenous variable found for interaction term '", XZ, "'."))
       next
     }
+
+    # The scaling factors are the same for all outcomes of XZ, but they are
+    # undefined (0/0) for an outcome where the coefficient of XZ is zero
+    # (e.g., fixed to zero), so we pick the first outcome with a non-zero effect
+    B3s     <- vapply(rowsXZ$lhs, FUN.VALUE = numeric(1L), FUN = function(y)
+      getCOEFS(y = y, x = XZ, COEFS = COEFS.ustd, parTable = parTable)[[1L]])
+    nonZero <- !is.na(B3s) & B3s != 0
+
+    if (!any(nonZero)) {
+      mod_msg_warn(paste0("Unable to correct standardized solution for interaction term '",
+                          XZ, "', since all of its effects are zero."))
+      next
+    }
+
+    Y <- rowsXZ$lhs[nonZero][[1L]]
 
     # Find the relevant exogenous variables
     struct <- parTable[parTable$lhs == Y & parTable$op == "~", , drop = FALSE]
@@ -545,14 +559,13 @@ correctStdSolutionCOEFS <- function(parTable,
     scalefCoef <- b3Correct / b3Incorrect
     scalefCov  <- sdXZ
 
-    lequalY  <- parTable$lhs == Y
     requalXZ <- parTable$rhs == XZ
     lequalXZ <- parTable$lhs == XZ
     isCov    <- parTable$op == "~~"
     isCoef   <- parTable$op == "~"
 
     covTerms <- parTable$label[xor(lequalXZ, requalXZ) & isCov]
-    coefTerm <- parTable$label[lequalY & requalXZ & isCoef]
+    coefTerm <- parTable$label[requalXZ & isCoef]
     varTerm  <- parTable$label[lequalXZ & requalXZ & isCov]
 
     COEFS.std[covTerms] <- COEFS.std[covTerms] * scalefCov
