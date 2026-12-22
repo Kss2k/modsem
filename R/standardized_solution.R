@@ -175,10 +175,6 @@ transformedSolutionCOEFS <- function(object,
                            parTable$group %in% groups), , drop = FALSE]
   }
 
-  # Unstandardized copies
-  parTable.ustd  <- parTable
-  COEFS.ustd     <- COEFS
-
   if (standardize) for (g in groups) {
     parTable.g <- parTable[parTable$group == g, , drop = FALSE]
     if (!NROW(parTable.g)) next
@@ -202,7 +198,23 @@ transformedSolutionCOEFS <- function(object,
       ),
       names = vars.g
     )
-    variances.g <- lapply(varianceEquations.g, FUN = \(eq) eval(eq, envir = COEFS))
+
+    variances.g <- lapply(
+      X = varianceEquations.g,
+      FUN = \(eq) eval(eq, envir = COEFS)
+    )
+
+    # Normal variables are scaled by their variances, while interaction terms
+    # are scaled by the product of the variances of their elements
+    varscalings.g <- lapply(
+      X = stats::setNames(nm = names(variances.g)),
+      FUN = function(x) {
+        elems <- stringr::str_split_1(x, ":")
+        vars  <- variances.g[elems]
+        if (any(vapply(vars, is.null, logical(1L)))) return(NULL)
+        Reduce(`*`, vars)
+      }
+    )
 
     # Factor Loadings
     for (lV in factors.g) {
@@ -220,8 +232,8 @@ transformedSolutionCOEFS <- function(object,
 
         label <- parTable.g[selectRows, "label"]
 
-        var.lv <- variances.g[[lV]]
-        var.ind <- variances.g[[ind]]
+        var.lv <- varscalings.g[[lV]]
+        var.ind <- varscalings.g[[ind]]
         if (is.null(var.lv) || is.null(var.ind)) next
 
         scalingCoef <- sqrt(var.lv) / sqrt(var.ind)
@@ -247,8 +259,8 @@ transformedSolutionCOEFS <- function(object,
 
         label <- parTable.g[selectRows, "label"]
 
-        var.comp <- variances.g[[composite]]
-        var.ind <- variances.g[[ind]]
+        var.comp <- varscalings.g[[composite]]
+        var.ind <- varscalings.g[[ind]]
         if (is.null(var.comp) || is.null(var.ind)) next
 
         scalingCoef <- sqrt(var.ind) / sqrt(var.comp)
@@ -268,8 +280,8 @@ transformedSolutionCOEFS <- function(object,
       for (xi in structExprsEta$rhs) {
         selectRows  <- selectStrucExprsEta & parTable.g$rhs == xi
         if (!any(selectRows)) next
-        var.xi <- variances.g[[xi]]
-        var.eta <- variances.g[[eta]]
+        var.xi <- varscalings.g[[xi]]
+        var.eta <- varscalings.g[[eta]]
         if (is.null(var.xi) || is.null(var.eta)) next
 
         scalingCoef <- sqrt(var.xi) / sqrt(var.eta)
@@ -294,8 +306,8 @@ transformedSolutionCOEFS <- function(object,
         parTable.g$lhs %in% xis_pair &
         parTable.g$rhs %in% xis_pair
 
-      var.lhs <- variances.g[[lhs]]
-      var.rhs <- variances.g[[rhs]]
+      var.lhs <- varscalings.g[[lhs]]
+      var.rhs <- varscalings.g[[rhs]]
       if (is.null(var.lhs) || is.null(var.rhs)) next
 
       scalingCoef <- sqrt(var.lhs) * sqrt(var.rhs)
@@ -323,8 +335,8 @@ transformedSolutionCOEFS <- function(object,
       eta.y <- row$rhs
       label <- row$label
 
-      var.x <- variances.g[[eta.x]]
-      var.y <- variances.g[[eta.y]]
+      var.x <- varscalings.g[[eta.x]]
+      var.y <- varscalings.g[[eta.y]]
       if (is.null(var.x) || is.null(var.y)) next
 
       COEFS[[label]] <- COEFS[[label]] / (sqrt(var.x) * sqrt(var.y))
@@ -344,20 +356,12 @@ transformedSolutionCOEFS <- function(object,
       ind.y <- row$rhs
       label <- row$label
 
-      var.x <- variances.g[[ind.x]]
-      var.y <- variances.g[[ind.y]]
+      var.x <- varscalings.g[[ind.x]]
+      var.y <- varscalings.g[[ind.y]]
+      if (is.null(var.x) || is.null(var.y)) next
 
       COEFS[[label]] <- COEFS[[label]] / (sqrt(var.x) * sqrt(var.y))
     }
-
-    # Correct Scale of interaction terms
-    COEFS <- correctStdSolutionCOEFS(
-      parTable = parTable.g, # for generating equations
-      COEFS.std = COEFS,
-      COEFS.ustd = COEFS.ustd,
-      variances = variances.g,
-      intTerms = intTerms.g
-    )
   }
 
   # recalculate custom parameters
@@ -455,125 +459,6 @@ transformedSolutionCOEFS <- function(object,
        coefs     = coefs,
        vcov      = vcov,
        COEFS     = COEFS)
-}
-
-
-correctStdSolutionCOEFS <- function(parTable,
-                                    COEFS.std,
-                                    COEFS.ustd,
-                                    variances,
-                                    intTerms) {
-  for (XZ in intTerms) {
-    elems <- stringr::str_split(XZ, pattern = ":")[[1L]]
-
-    vars  <- as.data.frame(variances[elems])
-    sds   <- sqrt(vars)
-
-    rowsXZ <- parTable[parTable$rhs == XZ & parTable$op == "~", , drop = FALSE]
-
-    if (!NROW(rowsXZ)) {
-      mod_msg_warn(paste0("No endogenous variable found for interaction term '", XZ, "'."))
-      next
-    }
-
-    # The scaling factors are the same for all outcomes of XZ, but they are
-    # undefined (0/0) for an outcome where the coefficient of XZ is zero
-    # (e.g., fixed to zero), so we pick the first outcome with a non-zero effect
-    B3s     <- vapply(rowsXZ$lhs, FUN.VALUE = numeric(1L), FUN = function(y)
-      getCOEFS(y = y, x = XZ, COEFS = COEFS.ustd, parTable = parTable)[[1L]])
-    nonZero <- !is.na(B3s) & B3s != 0
-
-    if (!any(nonZero)) {
-      mod_msg_warn(paste0("Unable to correct standardized solution for interaction term '",
-                          XZ, "', since all of its effects are zero."))
-      next
-    }
-
-    Y <- rowsXZ$lhs[nonZero][[1L]]
-
-    # Find the relevant exogenous variables
-    struct <- parTable[parTable$lhs == Y & parTable$op == "~", , drop = FALSE]
-    xis    <- struct$rhs
-
-    # Unstandardized terms
-    varY  <- variances[[Y]]
-    sdY   <- sqrt(varY)
-    B3    <- getCOEFS(y = Y, x = XZ, COEFS = COEFS.ustd, parTable = parTable)
-
-    # Correlations
-    combosXis <- getUniqueCombos(xis)
-    combosXis <- combosXis[combosXis[[1]] == XZ |
-                           combosXis[[2]] == XZ, , drop = FALSE]
-
-    lxis <- combosXis[[1]]
-    rxis <- combosXis[[2]]
-
-    eqCorrs <- getCovEqExprs(x = lxis, y = rxis, parTable = parTable)
-    corrs <- matrix(NA, nrow = NROW(COEFS.std), ncol = length(lxis))
-
-    for (i in seq_len(ncol(corrs))) {
-      eqCorr <- eqCorrs[[i]]
-      corr <- eval(eqCorr, envir = COEFS.std)
-      corr[is.na(corr)] <- 0 # in case there is no connection, it should be zero
-
-      corrs[, i] <- corr
-    }
-
-    # Incorrectly standardized terms
-    lcoefsIncorrect <- getCOEFS(x = lxis, y = Y, COEFS = COEFS.std, parTable = parTable)
-    rcoefsIncorrect <- getCOEFS(x = rxis, y = Y, COEFS = COEFS.std, parTable = parTable)
-
-    corrtermsIncorrect <- rowSums(2 * lcoefsIncorrect * rcoefsIncorrect * corrs)
-
-    b3Incorrect <- getCOEFS(y = Y, x = XZ, COEFS = COEFS.std, parTable = parTable)
-    projVarY_XZ <- b3Incorrect ^ 2 + corrtermsIncorrect # this should be the same
-                                                        # for both the correctly, and
-                                                        # incorrectly standardized terms
-                                                        # and is the identity which makes it
-                                                        # possible to standardize the terms correctly
-
-    # Correctly standardized terms
-    rowProds <- apply(sds, MARGIN = 1, FUN = prod)
-    b3Correct <- B3 * abs(rowProds / sdY) # in case some variances are negative
-                                           # we want to make sure we don't flip
-                                           # the sign...
-
-    lcoefsCorrect <- lcoefsIncorrect
-    rcoefsCorrect <- rcoefsIncorrect
-    if (any(lxis == XZ)) lcoefsCorrect[lxis == XZ] <- b3Correct
-    if (any(rxis == XZ)) rcoefsCorrect[rxis == XZ] <- b3Correct
-    corrtermsCorrect <- rowSums(2 * lcoefsCorrect * rcoefsCorrect * corrs)
-
-    # Calculate the correct standard deviation of the interaction term
-    # Using the identity:
-    #   projVarY_XZ = b3Correct ^ 2 * sd(xz) ^ 2 + sd(xz) * corrterms
-    # Solve for sd(xz) using the quadratic formula:
-    #   sd(xz) = (- corrterms +/- sqrt(corrterms^2 + 4 * b3Correct ^ 2 * projVarY_XZ)) / 2 * b3Correct ^ 2
-    numerator <- -corrtermsCorrect + sign(projVarY_XZ) *
-      sqrt(corrtermsCorrect^2 + 4 * (b3Correct ^ 2) * projVarY_XZ)
-    denominator <- 2 * (b3Correct ^ 2)
-    sdXZ <- numerator / denominator # correctly standardized sd(xz)
-
-    # Scaling factors
-    scalefVar  <- (sdXZ^2) / 1
-    scalefCoef <- b3Correct / b3Incorrect
-    scalefCov  <- sdXZ
-
-    requalXZ <- parTable$rhs == XZ
-    lequalXZ <- parTable$lhs == XZ
-    isCov    <- parTable$op == "~~"
-    isCoef   <- parTable$op == "~"
-
-    covTerms <- parTable$label[xor(lequalXZ, requalXZ) & isCov]
-    coefTerm <- parTable$label[requalXZ & isCoef]
-    varTerm  <- parTable$label[lequalXZ & requalXZ & isCov]
-
-    COEFS.std[covTerms] <- COEFS.std[covTerms] * scalefCov
-    COEFS.std[coefTerm] <- COEFS.std[coefTerm] * scalefCoef
-    COEFS.std[varTerm]  <- COEFS.std[varTerm]  * scalefVar
-  }
-
-  COEFS.std
 }
 
 

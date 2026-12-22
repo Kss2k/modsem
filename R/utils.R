@@ -585,37 +585,6 @@ padString <- function(x, pad) {
 }
 
 
-getCoefsRows <- function(y, x, parTable) {
-  row <- parTable[parTable$lhs %in% y &
-                  parTable$rhs %in% x &
-                  parTable$op == "~", , drop = FALSE]
-}
-
-
-getCoefs <- function(y, x, parTable, col = "est") {
-  coefRows <- getCoefsRows(y, x, parTable)
-  coefs <- structure(coefRows[[col]], names = coefRows$rhs)
-  coefs[x]
-}
-
-
-getCOEFS <- function(y, x, COEFS, parTable = NULL) {
-  if (is.null(parTable)) {
-    y <- stringr::str_replace_all(y, ":", OP_REPLACEMENTS[[":"]])
-    x <- stringr::str_replace_all(x, ":", OP_REPLACEMENTS[[":"]])
-    labels <- paste0(y, OP_REPLACEMENTS[["~"]], x)
-
-  } else {
-    rows   <- getCoefsRows(y, x, parTable)
-    names  <- paste0(rows$lhs, rows$op, rows$rhs)
-    labels <- structure(rows$label, names = names)
-    labels <- labels[paste0(y, "~", x)]
-  }
-
-  if (length(labels) == 1) COEFS[[labels]] else COEFS[labels]
-}
-
-
 parTableToEnv <- function(parTable, prefix = "") {
   lhs <- parTable$lhs
   rhs <- parTable$rhs

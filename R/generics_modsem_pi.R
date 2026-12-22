@@ -272,9 +272,11 @@ parameter_estimates.modsem_pi <- function(object, colon.pi = FALSE,
 #' Hence the scale of the interaction effect changes, such that
 #' the standardized interaction term does not correspond to one (standardized) unit
 #' change in the moderating variables. If \code{TRUE}, a correction is applied by
-#' computing the interaction term \eqn{b_3 = \frac{B_3 \sigma(X) \sigma(Z)}{\sigma(Y)}} (where
-#' \eqn{B_3} is the unstandardized coefficient for the interaction term), and solving for \eqn{\sigma(XZ)}, which
-#' is used to correct the variance of the interaction term, and its covariances.
+#' scaling the interaction term by \eqn{\sigma(X) \sigma(Z)}, instead of \eqn{\sigma(XZ)}.
+#' The standardized interaction effect then becomes
+#' \eqn{b_3 = \frac{B_3 \sigma(X) \sigma(Z)}{\sigma(Y)}} (where \eqn{B_3} is the
+#' unstandardized coefficient for the interaction term), and the standardized variance of the
+#' interaction term becomes \eqn{\frac{\sigma^2(XZ)}{\sigma^2(X) \sigma^2(Z)}}.
 #'
 #' @param std.errors Character string indicating the method used to compute standard errors
 #' when \code{correction = TRUE}. Options include:
@@ -374,8 +376,8 @@ standardized_estimates.modsem_pi <- function(object,
   cluster <- isClustered(object)
   rescale <- std.errors == "rescale"
 
-  mod_stopif(hiorder && !rescale, paste0('Correction of higher-order models are ',
-         'not supported at all with `std.errors = "rescale"`!'))
+  mod_stopif(hiorder && !rescale, paste0('Correction of higher-order models is ',
+         'only supported with `std.errors = "rescale"`!'))
   mod_stopif(cluster, "Correction of clustered (multilevel) models is not supported!")
   mod_warnif(hiorder && rescale, "Correction of higher-order models will likely not work!")
 
