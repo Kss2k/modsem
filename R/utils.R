@@ -585,20 +585,6 @@ padString <- function(x, pad) {
 }
 
 
-getCoefsRows <- function(y, x, parTable) {
-  row <- parTable[parTable$lhs %in% y &
-                  parTable$rhs %in% x &
-                  parTable$op == "~", , drop = FALSE]
-}
-
-
-getCoefs <- function(y, x, parTable, col = "est") {
-  coefRows <- getCoefsRows(y, x, parTable)
-  coefs <- structure(coefRows[[col]], names = coefRows$rhs)
-  coefs[x]
-}
-
-
 parTableToEnv <- function(parTable, prefix = "") {
   lhs <- parTable$lhs
   rhs <- parTable$rhs
