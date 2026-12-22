@@ -143,9 +143,11 @@ of standardized variables (usually) is not equal to 1.</p>
 <p>Hence the scale of the interaction effect changes, such that
 the standardized interaction term does not correspond to one (standardized) unit
 change in the moderating variables. If <code>TRUE</code>, a correction is applied by
-computing the interaction term \(b_3 = \frac{B_3 \sigma(X) \sigma(Z)}{\sigma(Y)}\) (where
-\(B_3\) is the unstandardized coefficient for the interaction term), and solving for \(\sigma(XZ)\), which
-is used to correct the variance of the interaction term, and its covariances.</p></dd>
+scaling the interaction term by \(\sigma(X) \sigma(Z)\), instead of \(\sigma(XZ)\).
+The standardized interaction effect then becomes
+\(b_3 = \frac{B_3 \sigma(X) \sigma(Z)}{\sigma(Y)}\) (where \(B_3\) is the
+unstandardized coefficient for the interaction term), and the standardized variance of the
+interaction term becomes \(\frac{\sigma^2(XZ)}{\sigma^2(X) \sigma^2(Z)}\).</p></dd>
 
 
 <dt id="arg-std-errors">std.errors<a class="anchor" aria-label="anchor" href="#arg-std-errors"></a></dt>
